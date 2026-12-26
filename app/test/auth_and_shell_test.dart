@@ -54,6 +54,9 @@ void main() {
         ],
         child: AranesTechApp(
           mapBuilder: (_) => const Scaffold(body: Center(child: Text('Map Stub'))),
+          routersBuilder: (_) => const Scaffold(body: Center(child: Text('Routers Stub'))),
+          juanfiBuilder: (_) => const Scaffold(body: Center(child: Text('JuanFi Stub'))),
+          clientsBuilder: (_) => const Scaffold(body: Center(child: Text('Clients Stub'))),
         ),
       ),
     );
@@ -74,6 +77,9 @@ void main() {
         ],
         child: AranesTechApp(
           mapBuilder: (_) => const Scaffold(body: Center(child: Text('Map Stub'))),
+          routersBuilder: (_) => const Scaffold(body: Center(child: Text('Routers Stub'))),
+          juanfiBuilder: (_) => const Scaffold(body: Center(child: Text('JuanFi Stub'))),
+          clientsBuilder: (_) => const Scaffold(body: Center(child: Text('Clients Stub'))),
         ),
       ),
     );
@@ -118,6 +124,9 @@ void main() {
         container: container,
         child: AranesTechApp(
           mapBuilder: (_) => const Scaffold(body: Center(child: Text('Map Stub'))),
+          routersBuilder: (_) => const Scaffold(body: Center(child: Text('Routers Stub'))),
+          juanfiBuilder: (_) => const Scaffold(body: Center(child: Text('JuanFi Stub'))),
+          clientsBuilder: (_) => const Scaffold(body: Center(child: Text('Clients Stub'))),
         ),
       ),
     );

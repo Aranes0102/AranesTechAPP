@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../auth/auth_controller.dart';
+import '../clients/clients_screen.dart';
+import '../juanfi/juanfi_screen.dart';
 import '../profile/profile_screen.dart';
+import '../routers/routers_screen.dart';
 
 class _ShellTab {
   const _ShellTab({
@@ -20,9 +23,18 @@ class _ShellTab {
 }
 
 class AppShell extends ConsumerStatefulWidget {
-  const AppShell({this.mapBuilder, super.key});
+  const AppShell({
+    this.mapBuilder,
+    this.routersBuilder,
+    this.juanfiBuilder,
+    this.clientsBuilder,
+    super.key,
+  });
 
   final WidgetBuilder? mapBuilder;
+  final WidgetBuilder? routersBuilder;
+  final WidgetBuilder? juanfiBuilder;
+  final WidgetBuilder? clientsBuilder;
 
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
@@ -55,16 +67,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           label: 'Routers',
           icon: Icons.router_outlined,
           selectedIcon: Icons.router,
-          builder: (_) => const _PhasePreviewScreen(
-            title: 'Routers & Status',
-            subtitle: 'Phase 2 module — ready to connect to aranestech.com',
-            icon: Icons.router,
-            features: [
-              'Saved MikroTik routers & reachability',
-              'Live CPU, uptime, and interface status',
-              'Dashboard summary metrics',
-            ],
-          ),
+          builder: widget.routersBuilder ?? (_) => const RoutersScreen(),
         ),
       if (user?.canViewJuanfi ?? false)
         _ShellTab(
@@ -72,16 +75,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           label: 'JuanFi',
           icon: Icons.point_of_sale_outlined,
           selectedIcon: Icons.point_of_sale,
-          builder: (_) => const _PhasePreviewScreen(
-            title: 'JuanFi Devices',
-            subtitle: 'Phase 2 module — ready to connect to aranestech.com',
-            icon: Icons.point_of_sale,
-            features: [
-              'Device overview & live coin counters',
-              'Remote reboot & test voucher actions',
-              'Rates and offline device alerts',
-            ],
-          ),
+          builder: widget.juanfiBuilder ?? (_) => const JuanfiScreen(),
         ),
       if (user?.canViewClients ?? false)
         _ShellTab(
@@ -89,16 +83,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           label: 'Clients',
           icon: Icons.people_outline,
           selectedIcon: Icons.people,
-          builder: (_) => const _PhasePreviewScreen(
-            title: 'PPPoE & Hotspot Clients',
-            subtitle: 'Phase 2 module — ready to connect to aranestech.com',
-            icon: Icons.people,
-            features: [
-              'PPPoE active sessions, suspend & reactivate',
-              'Hotspot active users, kick, ban & add-time',
-              'IPoE MAC/IP bindings & reconnect requests',
-            ],
-          ),
+          builder: widget.clientsBuilder ?? (_) => const ClientsScreen(),
         ),
       _ShellTab(
         id: 'profile',

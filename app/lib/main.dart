@@ -12,9 +12,18 @@ void main() {
 }
 
 class AranesTechApp extends ConsumerWidget {
-  const AranesTechApp({this.mapBuilder, super.key});
+  const AranesTechApp({
+    this.mapBuilder,
+    this.routersBuilder,
+    this.juanfiBuilder,
+    this.clientsBuilder,
+    super.key,
+  });
 
   final WidgetBuilder? mapBuilder;
+  final WidgetBuilder? routersBuilder;
+  final WidgetBuilder? juanfiBuilder;
+  final WidgetBuilder? clientsBuilder;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -30,7 +39,12 @@ class AranesTechApp extends ConsumerWidget {
       home: !auth.initialized
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : (auth.isSignedIn
-              ? AppShell(mapBuilder: mapBuilder ?? (_) => const MapScreen())
+              ? AppShell(
+                  mapBuilder: mapBuilder ?? (_) => const MapScreen(),
+                  routersBuilder: routersBuilder,
+                  juanfiBuilder: juanfiBuilder,
+                  clientsBuilder: clientsBuilder,
+                )
               : const LoginScreen()),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config.dart';
+import '../models/isp_dashboard_models.dart';
 import '../models/isp_user.dart';
 import '../models/map_models.dart';
 
@@ -62,12 +63,16 @@ class IspApi {
     _inMemoryToken = token;
   }
 
-  Options _authOptions() {
+  Options _authOptions({String? routerId}) {
     final token = _inMemoryToken ?? _tokenReader?.call();
+    final headers = <String, dynamic>{};
     if (token != null && token.isNotEmpty) {
-      return Options(headers: {'Authorization': 'Bearer $token'});
+      headers['Authorization'] = 'Bearer $token';
     }
-    return Options();
+    if (routerId != null && routerId.trim().isNotEmpty) {
+      headers['X-Router-Id'] = routerId.trim();
+    }
+    return headers.isEmpty ? Options() : Options(headers: headers);
   }
 
   Never _handleDioError(DioException e) {
@@ -348,6 +353,368 @@ class IspApi {
           .whereType<Map>()
           .map((m) => StaffGpsPing.fromJson(Map<String, dynamic>.from(m)))
           .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  // ===== PHASE 2: ROUTERS, JUANFI, PPPOE & HOTSPOT =====
+
+  Future<({List<SavedRouter> routers, String? lastId})> getSavedRouters() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/saved-routers',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang saved routers.').toString(),
+        );
+      }
+      final data = body['data'] is Map
+          ? Map<String, dynamic>.from(body['data'] as Map)
+          : const <String, dynamic>{};
+      final raw = data['routers'] is List ? data['routers'] as List : const [];
+      final routers = raw
+          .whereType<Map>()
+          .map((m) => SavedRouter.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+      final lastId = data['lastId']?.toString();
+      return (routers: routers, lastId: lastId);
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<Map<String, bool>> getRouterReachability() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/saved-routers/reachability',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      final raw = body['data'];
+      final out = <String, bool>{};
+      if (raw is List) {
+        for (final item in raw.whereType<Map>()) {
+          final id = (item['id'] ?? '').toString();
+          if (id.isNotEmpty) out[id] = item['reachable'] == true;
+        }
+      }
+      return out;
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<RouterStatus> getRouterStatus(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/status',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi maabot ang router.').toString(),
+        );
+      }
+      final list = body['data'];
+      final row = (list is List && list.isNotEmpty && list.first is Map)
+          ? Map<String, dynamic>.from(list.first as Map)
+          : const <String, dynamic>{};
+      return RouterStatus.fromJson(
+        row,
+        identity: (body['identity'] ?? '').toString(),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<RouterSummary> getRouterSummary(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/summary',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang dashboard summary.').toString(),
+        );
+      }
+      return RouterSummary.fromJson(
+        Map<String, dynamic>.from(body['data'] as Map),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<JuanfiDevice>> getJuanfiOverview() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/juanfi/overview',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang JuanFi devices.').toString(),
+        );
+      }
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => JuanfiDevice.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<JuanfiCoins> fetchJuanfiCoins({
+    required String routerId,
+    required String deviceId,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/juanfi/overview/coins',
+        data: {'routerId': routerId, 'deviceId': deviceId},
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Unreachable').toString(),
+        );
+      }
+      return JuanfiCoins.fromJson(
+        Map<String, dynamic>.from(body['data'] as Map),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<String> runJuanfiAction({
+    required String routerId,
+    required String deviceId,
+    required String action,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/juanfi/devices/${Uri.encodeComponent(deviceId)}/action',
+        data: {'action': action},
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi nagtagumpay ang aksyon.').toString(),
+        );
+      }
+      final data = body['data'] is Map ? body['data'] as Map : const {};
+      return (data['label'] ?? 'Done').toString();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<PppActiveSession>> getPppActive(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/ppp/active',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-load PPPoE active.').toString());
+      }
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => PppActiveSession.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<PppSecret>> getPppSecrets(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/ppp/secrets',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-load PPPoE secrets.').toString());
+      }
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => PppSecret.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<PppReconnectRequest>> getPppReconnectRequests(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/ppp-reconnect-requests',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) return const [];
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => PppReconnectRequest.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> suspendPpp({required String routerId, required String name}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/ppp/suspend',
+        data: {'name': name},
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi na-suspend ang PPPoE.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> reactivatePpp({required String routerId, required String name}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/ppp/reactivate',
+        data: {'name': name},
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi na-reactivate ang PPPoE.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<HotspotActiveSession>> getHotspotActive(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/hotspot/active',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-load Hotspot active.').toString());
+      }
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => HotspotActiveSession.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<HotspotUser>> getHotspotUsers(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/hotspot/users',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-load Hotspot users.').toString());
+      }
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => HotspotUser.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<HotspotBinding>> getHotspotBindings(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/hotspot/bindings',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) return const [];
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => HotspotBinding.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> kickHotspot({required String routerId, required String name}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/hotspot/kick',
+        data: {'name': name},
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi na-kick ang user.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> banHotspot({
+    required String routerId,
+    required String mac,
+    String name = '',
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/hotspot/ban',
+        data: {'mac': mac, if (name.isNotEmpty) 'name': name},
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi na-ban ang MAC.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> addHotspotTime({
+    required String routerId,
+    required String name,
+    required int seconds,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/hotspot/addtime',
+        data: {'name': name, 'seconds': seconds},
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi madagdagan ang oras.').toString());
+      }
     } on DioException catch (e) {
       _handleDioError(e);
     }
