@@ -1,0 +1,236 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import '../auth/auth_controller.dart';
+import '../shell/theme_controller.dart';
+
+class ProfileScreen extends ConsumerWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(currentUserProvider);
+    final themeMode = ref.watch(themeModeProvider);
+    final isDark = themeMode == ThemeMode.dark;
+    final cs = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    if (user == null) {
+      return const Scaffold(body: Center(child: Text('Not signed in')));
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Profile')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 28,
+                    backgroundColor: cs.primaryContainer,
+                    child: Text(
+                      user.displayName[0].toUpperCase(),
+                      style: textTheme.titleLarge?.copyWith(
+                        color: cs.onPrimaryContainer,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user.displayName,
+                          style: textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          '@${user.username}',
+                          style: textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          children: [
+                            _RoleChip(
+                              label: user.role.toUpperCase(),
+                              color: cs.primary,
+                            ),
+                            if (user.staffRole.isNotEmpty)
+                              _RoleChip(
+                                label: user.staffRole,
+                                color: cs.tertiary,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Permissions & Access',
+                    style: textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _AccessRow(
+                    icon: Icons.map_outlined,
+                    label: 'Map & Schedule Navigation',
+                    allowed: user.canViewMap,
+                  ),
+                  _AccessRow(
+                    icon: Icons.add_location_alt_outlined,
+                    label: 'Pin / Update GPS',
+                    allowed: user.canPinGps,
+                  ),
+                  _AccessRow(
+                    icon: Icons.monetization_on_outlined,
+                    label: 'Log Vendo Harvest',
+                    allowed: user.canLogHarvest,
+                  ),
+                  _AccessRow(
+                    icon: Icons.visibility_outlined,
+                    label: 'View All Live Staff GPS',
+                    allowed: user.isAdmin,
+                  ),
+                  if (user.isStaff && user.privileges.isNotEmpty) ...[
+                    const Divider(height: 20),
+                    Text(
+                      'Assigned Tabs',
+                      style: textTheme.labelMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: user.privileges
+                          .map((p) => Chip(
+                                label: Text(p),
+                                visualDensity: VisualDensity.compact,
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: SwitchListTile(
+              title: const Text('Dark Mode'),
+              subtitle: Text(isDark ? 'Dark theme enabled' : 'Light theme enabled'),
+              secondary: Icon(isDark ? Icons.dark_mode : Icons.light_mode),
+              value: isDark,
+              onChanged: (v) => ref.read(themeModeProvider.notifier).toggle(v),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.cloud_done_outlined),
+              title: const Text('Server'),
+              subtitle: const Text('https://aranestech.com · Phase 1'),
+              trailing: Text(
+                'v1.0.0',
+                style: textTheme.labelMedium?.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          OutlinedButton.icon(
+            onPressed: () => ref.read(authControllerProvider.notifier).logout(),
+            icon: Icon(Icons.logout, color: cs.error),
+            label: Text('Sign out', style: TextStyle(color: cs.error)),
+            style: OutlinedButton.styleFrom(
+              side: BorderSide(color: cs.error),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoleChip extends StatelessWidget {
+  const _RoleChip({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _AccessRow extends StatelessWidget {
+  const _AccessRow({
+    required this.icon,
+    required this.label,
+    required this.allowed,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool allowed;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: cs.onSurfaceVariant),
+          const SizedBox(width: 10),
+          Expanded(child: Text(label)),
+          Icon(
+            allowed ? Icons.check_circle : Icons.block,
+            size: 18,
+            color: allowed ? Colors.green.shade700 : cs.onSurfaceVariant,
+          ),
+        ],
+      ),
+    );
+  }
+}

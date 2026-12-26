@@ -1,0 +1,147 @@
+import 'package:aranestech_isp_app/core/api/isp_api.dart';
+import 'package:aranestech_isp_app/core/models/isp_user.dart';
+import 'package:aranestech_isp_app/core/storage/auth_storage.dart';
+import 'package:aranestech_isp_app/features/auth/login_screen.dart';
+import 'package:aranestech_isp_app/features/shell/app_shell.dart';
+import 'package:aranestech_isp_app/features/shell/theme_controller.dart';
+import 'package:aranestech_isp_app/main.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _FakeIspApi extends IspApi {
+  _FakeIspApi({required this.loginUser, this.failLogin = false})
+      : super(baseUrl: 'https://test.local');
+
+  final IspUser loginUser;
+  final bool failLogin;
+  bool logoutCalled = false;
+
+  @override
+  Future<LoginResult> login({
+    required String username,
+    required String password,
+  }) async {
+    if (failLogin) {
+      throw const IspApiException('Mali ang username o password.', statusCode: 401);
+    }
+    return LoginResult(token: 'tok-123', user: loginUser);
+  }
+
+  @override
+  Future<void> logout() async {
+    logoutCalled = true;
+  }
+
+  @override
+  Future<IspUser> me() async => loginUser;
+}
+
+void main() {
+  testWidgets('LoginScreen shows error on failed login and enters AppShell on success',
+      (tester) async {
+    const admin = IspUser(
+      id: 'a1',
+      username: 'admin',
+      fullName: 'Main Admin',
+      role: 'admin',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ispApiProvider.overrideWithValue(_FakeIspApi(loginUser: admin, failLogin: true)),
+          authStorageProvider.overrideWithValue(AuthStorage(inMemoryOnly: true)),
+        ],
+        child: AranesTechApp(
+          mapBuilder: (_) => const Scaffold(body: Center(child: Text('Map Stub'))),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(LoginScreen), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).at(0), 'admin');
+    await tester.enterText(find.byType(TextFormField).at(1), 'wrong');
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mali ang username o password.'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ispApiProvider.overrideWithValue(_FakeIspApi(loginUser: admin)),
+          authStorageProvider.overrideWithValue(AuthStorage(inMemoryOnly: true)),
+        ],
+        child: AranesTechApp(
+          mapBuilder: (_) => const Scaffold(body: Center(child: Text('Map Stub'))),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).at(0), 'admin');
+    await tester.enterText(find.byType(TextFormField).at(1), 'ok');
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AppShell), findsOneWidget);
+    expect(find.text('Map'), findsOneWidget);
+    expect(find.text('Routers'), findsOneWidget);
+    expect(find.text('JuanFi'), findsOneWidget);
+    expect(find.text('Clients'), findsOneWidget);
+    expect(find.text('Profile'), findsOneWidget);
+  });
+
+  testWidgets('Staff with taskmap+schedule sees ONLY Map and Profile tabs, toggles theme & logs out',
+      (tester) async {
+    const staff = IspUser(
+      id: 's1',
+      username: 'crew1',
+      fullName: 'Crew One',
+      role: 'staff',
+      owner: 'admin',
+      privileges: ['taskmap', 'schedule'],
+    );
+    final fakeApi = _FakeIspApi(loginUser: staff);
+    final storage = AuthStorage(inMemoryOnly: true);
+    await storage.saveSession(token: 'tok-s1', user: staff);
+
+    final container = ProviderContainer(
+      overrides: [
+        ispApiProvider.overrideWithValue(fakeApi),
+        authStorageProvider.overrideWithValue(storage),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: AranesTechApp(
+          mapBuilder: (_) => const Scaffold(body: Center(child: Text('Map Stub'))),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Map'), findsOneWidget);
+    expect(find.text('Profile'), findsOneWidget);
+    expect(find.text('Routers'), findsNothing);
+    expect(find.text('JuanFi'), findsNothing);
+    expect(find.text('Clients'), findsNothing);
+
+    await tester.tap(find.text('Profile'));
+    await tester.pumpAndSettle();
+    expect(container.read(themeModeProvider), ThemeMode.light);
+
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(container.read(themeModeProvider), ThemeMode.dark);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(fakeApi.logoutCalled, isTrue);
+    expect(find.byType(LoginScreen), findsOneWidget);
+  });
+}

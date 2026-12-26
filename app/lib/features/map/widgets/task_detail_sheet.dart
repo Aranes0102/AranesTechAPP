@@ -1,0 +1,312 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../../core/models/isp_user.dart';
+import '../../../core/models/map_models.dart';
+import '../../../core/platform/external_nav.dart';
+import '../map_state.dart';
+
+class TaskDetailSheet extends StatelessWidget {
+  const TaskDetailSheet({
+    required this.target,
+    required this.user,
+    required this.isOffline,
+    required this.onNavigate,
+    required this.onPinCurrentGps,
+    required this.onPickOnMap,
+    this.onLogHarvest,
+    super.key,
+  });
+
+  final MapTarget target;
+  final IspUser user;
+  final bool isOffline;
+  final VoidCallback onNavigate;
+  final VoidCallback onPinCurrentGps;
+  final VoidCallback onPickOnMap;
+  final VoidCallback? onLogHarvest;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final vendo = target.vendo;
+    final task = target.task;
+    final canHarvest = user.canLogHarvest && vendo != null && vendo.isPercentage;
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: cs.outlineVariant,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                _KindBadge(
+                  label: target.kindLabel,
+                  overdue: target.overdue,
+                  doneToday: vendo?.pinStatus() == VendoPinStatus.doneToday,
+                ),
+                const SizedBox(width: 8),
+                if (!target.hasCoord)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade200,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'NO GPS',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.grey.shade800,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              target.title,
+              style: tt.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            if (target.subtitle.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                target.subtitle,
+                style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+              ),
+            ],
+            const Divider(height: 20),
+            if (vendo != null) ...[
+              if (vendo.lockCode.isNotEmpty)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.lock_outline),
+                  title: const Text('Lock Code'),
+                  subtitle: Text(
+                    vendo.lockCode,
+                    style: tt.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Copy lock code',
+                    icon: const Icon(Icons.copy),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: vendo.lockCode));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Lock code copied!'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              _InfoRow(
+                label: 'Mode',
+                value: vendo.isPercentage
+                    ? 'Percentage (${vendo.percentage.isEmpty ? "-" : "${vendo.percentage}%"})'
+                    : 'Fixed Monthly',
+              ),
+              if (vendo.hasInternet)
+                _InfoRow(
+                  label: 'Internet Fee',
+                  value: vendo.internetAmount.isNotEmpty
+                      ? '₱${vendo.internetAmount}'
+                      : 'Yes',
+                ),
+              if (vendo.nextHarvest.isNotEmpty)
+                _InfoRow(label: 'Next Harvest', value: vendo.nextHarvest),
+              if (vendo.lastHarvestAt.isNotEmpty)
+                _InfoRow(
+                  label: 'Last Harvest',
+                  value: vendo.lastHarvestAt.split('T').first,
+                ),
+              if (!vendo.isPercentage)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: cs.secondaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'Fixed monthly ang vendo na ito — sa billing payment ito itinatala, hindi sa harvest.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+                ),
+            ] else if (task != null) ...[
+              _InfoRow(label: 'Date', value: task.date),
+              _InfoRow(label: 'Assigned / Customer', value: task.fullName),
+              if (task.amount.isNotEmpty)
+                _InfoRow(label: 'Amount', value: '₱${task.amount}'),
+              if (task.detail.isNotEmpty)
+                _InfoRow(label: 'Details', value: task.detail),
+            ],
+            if (target.hasCoord)
+              _InfoRow(
+                label: 'GPS',
+                value: target.coord!.toMapCoordString(),
+              ),
+            const SizedBox(height: 16),
+            if (target.hasCoord)
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        onNavigate();
+                      },
+                      icon: const Icon(Icons.navigation_rounded),
+                      label: const Text('Navigate'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => openGoogleMapsNavigation(
+                      lat: target.coord!.lat,
+                      lng: target.coord!.lng,
+                      label: target.title,
+                    ),
+                    icon: const Icon(Icons.map_outlined),
+                    label: const Text('Google Maps'),
+                  ),
+                ],
+              ),
+            if (canHarvest) ...[
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: isOffline
+                    ? null
+                    : () {
+                        Navigator.pop(context);
+                        onLogHarvest?.call();
+                      },
+                icon: const Icon(Icons.monetization_on_outlined),
+                label: Text(isOffline ? 'Log Harvest (Offline)' : 'Log Harvest'),
+              ),
+            ],
+            if (user.canPinGps) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: isOffline
+                          ? null
+                          : () {
+                              Navigator.pop(context);
+                              onPinCurrentGps();
+                            },
+                      icon: const Icon(Icons.my_location, size: 18),
+                      label: const Text('Use My GPS'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: isOffline
+                          ? null
+                          : () {
+                              Navigator.pop(context);
+                              onPickOnMap();
+                            },
+                      icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                      label: const Text('Pick on Map'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KindBadge extends StatelessWidget {
+  const _KindBadge({
+    required this.label,
+    required this.overdue,
+    required this.doneToday,
+  });
+
+  final String label;
+  final bool overdue;
+  final bool doneToday;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = doneToday
+        ? Colors.green.shade700
+        : (overdue ? Colors.red.shade700 : Colors.blue.shade700);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        doneToday ? 'HARVESTED TODAY' : (overdue ? '$label · DUE' : label.toUpperCase()),
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 120,
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
