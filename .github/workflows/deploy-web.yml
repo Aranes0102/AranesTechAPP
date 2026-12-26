@@ -1,0 +1,59 @@
+name: Deploy Web PWA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Validate Droplet secret
+        env:
+          DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
+        run: |
+          if [ -z "$DROPLET_SSH_KEY" ]; then
+            echo "::error::DROPLET_SSH_KEY secret is missing."
+            exit 1
+          fi
+
+      - name: Install dependencies and build Web PWA
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build web --release \
+            --base-href /isp-app/ \
+            --dart-define=API_BASE_URL=https://aranestech.com
+
+      - name: Package and deploy to Droplet
+        env:
+          DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
+        run: |
+          tar -czf /tmp/isp-app-web.tar.gz -C app/build/web .
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DROPLET_SSH_KEY" | tr -d '\r' > ~/.ssh/id_droplet
+          chmod 600 ~/.ssh/id_droplet
+          scp -i ~/.ssh/id_droplet -o StrictHostKeyChecking=no \
+            /tmp/isp-app-web.tar.gz \
+            root@178.128.115.190:/tmp/isp-app-web.tar.gz
+          ssh -i ~/.ssh/id_droplet -o StrictHostKeyChecking=no root@178.128.115.190 '
+            set -euo pipefail
+            rm -rf /opt/aranestech/public/isp-app-new
+            mkdir -p /opt/aranestech/public/isp-app-new
+            tar -xzf /tmp/isp-app-web.tar.gz -C /opt/aranestech/public/isp-app-new
+            if [ -f /opt/aranestech/public/isp-app/aranestech-isp.apk ]; then
+              cp /opt/aranestech/public/isp-app/aranestech-isp.apk /opt/aranestech/public/isp-app-new/aranestech-isp.apk
+            fi
+            rm -rf /opt/aranestech/public/isp-app
+            mv /opt/aranestech/public/isp-app-new /opt/aranestech/public/isp-app
+            rm -f /tmp/isp-app-web.tar.gz
+            echo "Deployed Web PWA to https://aranestech.com/isp-app/"
+          '
