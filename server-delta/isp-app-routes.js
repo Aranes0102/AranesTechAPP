@@ -132,6 +132,7 @@ function createIspAppSupport(opts) {
     currentUser,
     routerListOwner,
     routerAllowed,
+    ownedRouterEntry,
     isValidCoord,
     getStaffTabs,
     now = () => Date.now(),
@@ -536,8 +537,20 @@ function createIspAppSupport(opts) {
     });
   }
 
+  function resolveHeaderRouter(req) {
+    if (!req || !req.ispAppUser) return { forbidden: false, router: null };
+    const raw = req.headers && req.headers['x-router-id'];
+    const rid = String(raw || '').trim();
+    if (!rid) return { forbidden: false, router: null };
+    if (typeof ownedRouterEntry !== 'function') return { forbidden: true, router: null };
+    const entry = ownedRouterEntry(req, rid);
+    if (!entry) return { forbidden: true, router: null };
+    return { forbidden: false, router: entry };
+  }
+
   return {
     authMiddleware,
+    resolveHeaderRouter,
     registerRoutes,
     // exposed for unit tests
     _internals: { verifyToken, issueTokenForUser, parseStrictCoord, sanitizeRoutePoints },

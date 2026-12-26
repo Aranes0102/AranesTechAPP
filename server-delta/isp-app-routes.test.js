@@ -125,6 +125,16 @@ function createHarness() {
     return Array.isArray(u.routerPrivileges) && u.routerPrivileges.includes(rid);
   };
 
+  const savedRouters = {
+    admin: [
+      { id: 'r1', label: 'Main Router', host: '10.0.0.1', port: 8728, user: 'api' },
+      { id: 'r2', label: 'Branch Router', host: '10.0.0.2', port: 8728, user: 'api' },
+    ],
+    natividadwill31: [
+      { id: 'r9', label: 'Other Owner Router', host: '10.0.9.1', port: 8728, user: 'api' },
+    ],
+  };
+
   const support = createIspAppSupport({
     tokenSecret: 'test-secret-key-123',
     bcrypt: fakeBcrypt,
@@ -136,6 +146,11 @@ function createHarness() {
     currentUser,
     routerListOwner,
     routerAllowed,
+    ownedRouterEntry: (req, rid) => {
+      if (!routerAllowed(req, rid)) return null;
+      const owner = routerListOwner(req);
+      return (savedRouters[owner] || []).find((r) => r.id === rid) || null;
+    },
     isValidCoord: () => true,
     getStaffTabs: () => [{ key: 'harvest', label: 'Harvest' }],
     now: () => clock,
@@ -145,6 +160,13 @@ function createHarness() {
   // Simulate existing harvest route to test 2A guard in authMiddleware.
   routes.set('POST /api/customers/:username/harvest', [
     (req, res) => res.json({ success: true, reached: true }),
+  ]);
+  routes.set('GET /api/status', [
+    (req, res) => {
+      const hdr = support.resolveHeaderRouter(req);
+      if (hdr.forbidden) return res.status(403).json({ success: false, error: 'Walang pahintulot sa router na ito.' });
+      return res.json({ success: true, routerId: hdr.router ? hdr.router.id : null });
+    },
   ]);
 
   function matchRoute(method, path) {
@@ -165,7 +187,7 @@ function createHarness() {
     return null;
   }
 
-  async function call(method, path, { body = {}, token = '' } = {}) {
+  async function call(method, path, { body = {}, token = '', headers = {} } = {}) {
     const matched = matchRoute(method, path);
     assert.ok(matched, `Route not found: ${method} ${path}`);
     const req = {
@@ -173,7 +195,7 @@ function createHarness() {
       path,
       params: matched.params,
       body,
-      headers: token ? { authorization: `Bearer ${token}` } : {},
+      headers: Object.assign({}, headers, token ? { authorization: `Bearer ${token}` } : {}),
       session: {},
     };
     let statusCode = 200;
@@ -327,4 +349,24 @@ test('2A split permissions: coord pinning vs harvest 403 guard & job ownership',
   });
   assert.equal(s2Harvest.status, 200);
   assert.equal(s2Harvest.body.reached, true);
+});
+
+test('X-Router-Id resolves authorized router and returns 403 for unauthorized/cross-tenant', async () => {
+  const h = createHarness();
+  const adminTok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'admin', password: 'admin' } })).body.data.token;
+  const s1Tok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'staff1', password: 'staff1' } })).body.data.token;
+
+  const okAdmin = await h.call('GET', '/api/status', { token: adminTok, headers: { 'x-router-id': 'r2' } });
+  assert.equal(okAdmin.status, 200);
+  assert.equal(okAdmin.body.routerId, 'r2');
+
+  const crossTenant = await h.call('GET', '/api/status', { token: adminTok, headers: { 'x-router-id': 'r9' } });
+  assert.equal(crossTenant.status, 403);
+
+  const okStaff = await h.call('GET', '/api/status', { token: s1Tok, headers: { 'x-router-id': 'r1' } });
+  assert.equal(okStaff.status, 200);
+  assert.equal(okStaff.body.routerId, 'r1');
+
+  const forbiddenStaff = await h.call('GET', '/api/status', { token: s1Tok, headers: { 'x-router-id': 'r2' } });
+  assert.equal(forbiddenStaff.status, 403);
 });
