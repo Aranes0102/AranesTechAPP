@@ -1,11 +1,12 @@
 {
-    "name": "aranestech_isp_app",
-    "short_name": "aranestech_isp_app",
-    "start_url": ".",
+    "name": "AranesTech ISP",
+    "short_name": "AranesTech",
+    "start_url": "/isp-app/",
+    "scope": "/isp-app/",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#1565C0",
+    "theme_color": "#1565C0",
+    "description": "AranesTech ISP Field & Harvest Navigator",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
