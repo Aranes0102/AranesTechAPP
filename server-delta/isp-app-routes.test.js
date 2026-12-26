@@ -1,0 +1,330 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createIspAppSupport } = require('./isp-app-routes');
+
+function createHarness() {
+  let clock = 1_767_000_000_000;
+  const kv = new Map();
+  const users = [
+    {
+      id: 'u-admin',
+      username: 'admin',
+      fullName: 'Main Admin',
+      passwordHash: 'hash-admin',
+      role: 'admin',
+      owner: null,
+      status: 'active',
+    },
+    {
+      id: 'u-s1',
+      username: 'staff1',
+      fullName: 'Crew One',
+      passwordHash: 'hash-staff1',
+      role: 'staff',
+      owner: 'admin',
+      staffRole: 'service-crew',
+      privileges: ['taskmap', 'schedule'],
+      routerPrivileges: ['r1'],
+      status: 'active',
+    },
+    {
+      id: 'u-s2',
+      username: 'staff2',
+      fullName: 'Crew Two',
+      passwordHash: 'hash-staff2',
+      role: 'staff',
+      owner: 'admin',
+      staffRole: 'service-crew',
+      privileges: ['taskmap', 'harvest'],
+      routerPrivileges: ['r1'],
+      status: 'active',
+    },
+    {
+      id: 'u-other-admin',
+      username: 'natividadwill31',
+      fullName: 'Other Owner',
+      passwordHash: 'hash-other',
+      role: 'admin',
+      owner: null,
+      status: 'active',
+    },
+    {
+      id: 'u-other-staff',
+      username: 'otherstaff',
+      fullName: 'Other Crew',
+      passwordHash: 'hash-other-s',
+      role: 'staff',
+      owner: 'natividadwill31',
+      privileges: ['taskmap'],
+      routerPrivileges: ['r2'],
+      status: 'active',
+    },
+    {
+      id: 'u-cust',
+      username: 'vendo1',
+      fullName: 'Vendo One',
+      passwordHash: 'hash-vendo1',
+      role: 'customer',
+      owner: 'admin',
+      customerType: 'vendo',
+      routerId: 'r1',
+      mapCoord: '',
+      status: 'active',
+    },
+    {
+      id: 'u-cust-r2',
+      username: 'vendo2',
+      fullName: 'Vendo Two',
+      passwordHash: 'hash-vendo2',
+      role: 'customer',
+      owner: 'admin',
+      customerType: 'vendo',
+      routerId: 'r2',
+      mapCoord: '',
+      status: 'active',
+    },
+  ];
+  const staffPay = {
+    admin: {
+      rates: {},
+      staffRates: {},
+      weeks: {},
+      jobs: [
+        { id: 'job-1', staff: 'staff1', kind: 'repair', unit: 'Vendo Marmol', at: '2026-12-27', mapCoord: '' },
+        { id: 'job-2', staff: 'staff2', kind: 'install', unit: 'Juan Home', at: '2026-12-27', mapCoord: '' },
+      ],
+    },
+  };
+
+  const routes = new Map();
+  const app = {
+    get: (p, ...handlers) => routes.set(`GET ${p}`, handlers),
+    post: (p, ...handlers) => routes.set(`POST ${p}`, handlers),
+  };
+
+  const fakeBcrypt = {
+    compareSync: (pw, hash) => `hash-${pw}` === hash,
+  };
+
+  const dbStore = {
+    loadJSON: (k, def) => (kv.has(k) ? structuredClone(kv.get(k)) : def),
+    saveJSON: (k, v) => kv.set(k, structuredClone(v)),
+  };
+
+  const currentUser = (req) => req.ispAppUser || (req.session && req.session.user) || null;
+  const routerListOwner = (req) => {
+    const u = currentUser(req);
+    return u ? (u.owner || u.username) : null;
+  };
+  const routerAllowed = (req, rid) => {
+    const u = currentUser(req);
+    if (!u) return false;
+    if (u.role === 'admin' || u.role === 'super-admin') return true;
+    return Array.isArray(u.routerPrivileges) && u.routerPrivileges.includes(rid);
+  };
+
+  const support = createIspAppSupport({
+    tokenSecret: 'test-secret-key-123',
+    bcrypt: fakeBcrypt,
+    dbStore,
+    loadUsers: () => users,
+    saveUsers: () => {},
+    staffPayBook: (owner) => staffPay[owner] || { rates: {}, staffRates: {}, weeks: {}, jobs: [] },
+    staffPaySave: (owner, book) => { staffPay[owner] = book; },
+    currentUser,
+    routerListOwner,
+    routerAllowed,
+    isValidCoord: () => true,
+    getStaffTabs: () => [{ key: 'harvest', label: 'Harvest' }],
+    now: () => clock,
+  });
+  support.registerRoutes(app);
+
+  // Simulate existing harvest route to test 2A guard in authMiddleware.
+  routes.set('POST /api/customers/:username/harvest', [
+    (req, res) => res.json({ success: true, reached: true }),
+  ]);
+
+  function matchRoute(method, path) {
+    for (const [key, handlers] of routes.entries()) {
+      const [m, pattern] = key.split(' ');
+      if (m !== method) continue;
+      const paramNames = [];
+      const regexStr = '^' + pattern.replace(/:([^/]+)/g, (_, n) => {
+        paramNames.push(n);
+        return '([^/]+)';
+      }) + '$';
+      const match = path.match(new RegExp(regexStr));
+      if (!match) continue;
+      const params = {};
+      paramNames.forEach((n, i) => { params[n] = match[i + 1]; });
+      return { handlers, params };
+    }
+    return null;
+  }
+
+  async function call(method, path, { body = {}, token = '' } = {}) {
+    const matched = matchRoute(method, path);
+    assert.ok(matched, `Route not found: ${method} ${path}`);
+    const req = {
+      method,
+      path,
+      params: matched.params,
+      body,
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+      session: {},
+    };
+    let statusCode = 200;
+    let jsonBody = null;
+    const res = {
+      status(code) { statusCode = code; return res; },
+      json(data) { jsonBody = data; return res; },
+    };
+    const chain = [support.authMiddleware, ...matched.handlers];
+    let idx = 0;
+    async function next() {
+      const fn = chain[idx++];
+      if (!fn) return;
+      await fn(req, res, next);
+    }
+    await next();
+    return { status: statusCode, body: jsonBody };
+  }
+
+  return {
+    users,
+    staffPay,
+    advanceMs: (ms) => { clock += ms; },
+    call,
+  };
+}
+
+test('login rejects customers and allows admin/staff', async () => {
+  const h = createHarness();
+  const badCust = await h.call('POST', '/api/isp-app/login', {
+    body: { username: 'vendo1', password: 'vendo1' },
+  });
+  assert.equal(badCust.status, 403);
+
+  const ok = await h.call('POST', '/api/isp-app/login', {
+    body: { username: 'staff1', password: 'staff1' },
+  });
+  assert.equal(ok.status, 200);
+  assert.ok(ok.body.data.token);
+  assert.equal(ok.body.data.user.role, 'staff');
+  assert.deepEqual(ok.body.data.user.privileges, ['taskmap', 'schedule']);
+});
+
+test('logout and passwordHash change immediately revoke Bearer tokens', async () => {
+  const h = createHarness();
+  const l1 = await h.call('POST', '/api/isp-app/login', {
+    body: { username: 'staff1', password: 'staff1' },
+  });
+  const token1 = l1.body.data.token;
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: token1 })).status, 200);
+
+  const lo = await h.call('POST', '/api/isp-app/logout', { token: token1 });
+  assert.equal(lo.status, 200);
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: token1 })).status, 401);
+
+  h.advanceMs(10);
+  const l2 = await h.call('POST', '/api/isp-app/login', {
+    body: { username: 'staff1', password: 'staff1' },
+  });
+  const token2 = l2.body.data.token;
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: token2 })).status, 200);
+
+  // Changing passwordHash revokes token2 immediately.
+  h.users.find((u) => u.username === 'staff1').passwordHash = 'hash-newpw';
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: token2 })).status, 401);
+});
+
+test('cross-tenant isolation and 1B staff-to-staff GPS privacy', async () => {
+  const h = createHarness();
+  const adminTok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'admin', password: 'admin' } })).body.data.token;
+  const s1Tok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'staff1', password: 'staff1' } })).body.data.token;
+  const s2Tok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'staff2', password: 'staff2' } })).body.data.token;
+  const otherTok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'otherstaff', password: 'other-s' } })).body.data.token;
+
+  await h.call('POST', '/api/isp-app/gps/ping', {
+    token: s1Tok,
+    body: { lat: 13.4, lng: 123.4, targetLabel: 'Vendo One', routePoints: [[13.4, 123.4], [13.5, 123.5]] },
+  });
+  await h.call('POST', '/api/isp-app/gps/ping', {
+    token: s2Tok,
+    body: { lat: 13.6, lng: 123.5, targetLabel: 'Juan Home' },
+  });
+  await h.call('POST', '/api/isp-app/gps/ping', {
+    token: otherTok,
+    body: { lat: 14.0, lng: 122.9, targetLabel: 'Other Tenant Site' },
+  });
+
+  // Admin sees staff1 & staff2, NEVER otherstaff from natividadwill31.
+  const adminLive = await h.call('GET', '/api/isp-app/gps/live', { token: adminTok });
+  assert.equal(adminLive.status, 200);
+  const adminNames = adminLive.body.data.map((x) => x.username).sort();
+  assert.deepEqual(adminNames, ['staff1', 'staff2']);
+  assert.equal(adminLive.body.data.every((x) => x.stale === false), true);
+
+  // 1B: staff1 sees ONLY staff1.
+  const s1Live = await h.call('GET', '/api/isp-app/gps/live', { token: s1Tok });
+  assert.equal(s1Live.status, 200);
+  assert.deepEqual(s1Live.body.data.map((x) => x.username), ['staff1']);
+
+  // After 6 minutes, entry is flagged stale; after 31 minutes, omitted.
+  h.advanceMs(6 * 60 * 1000);
+  const staleLive = await h.call('GET', '/api/isp-app/gps/live', { token: adminTok });
+  assert.equal(staleLive.body.data.every((x) => x.stale === true), true);
+
+  h.advanceMs(26 * 60 * 1000);
+  const expiredLive = await h.call('GET', '/api/isp-app/gps/live', { token: adminTok });
+  assert.equal(expiredLive.body.data.length, 0);
+});
+
+test('2A split permissions: coord pinning vs harvest 403 guard & job ownership', async () => {
+  const h = createHarness();
+  const s1Tok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'staff1', password: 'staff1' } })).body.data.token;
+  const s2Tok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'staff2', password: 'staff2' } })).body.data.token;
+
+  // staff1 (taskmap + schedule, NO harvest) CAN pin GPS for r1 customer.
+  const pinOk = await h.call('POST', '/api/isp-app/customers/vendo1/coord', {
+    token: s1Tok,
+    body: { mapCoord: '13.659455,123.49889' },
+  });
+  assert.equal(pinOk.status, 200);
+  assert.equal(h.users.find((u) => u.username === 'vendo1').mapCoord, '13.659455,123.49889');
+
+  // staff1 CANNOT pin customer on unauthorized router r2.
+  const pinR2 = await h.call('POST', '/api/isp-app/customers/vendo2/coord', {
+    token: s1Tok,
+    body: { mapCoord: '13.659455,123.49889' },
+  });
+  assert.equal(pinR2.status, 403);
+
+  // staff1 CAN pin own job-1, CANNOT pin staff2's job-2.
+  assert.equal((await h.call('POST', '/api/isp-app/jobs/job-1/coord', {
+    token: s1Tok,
+    body: { mapCoord: '13.401,123.462' },
+  })).status, 200);
+  assert.equal(h.staffPay.admin.jobs[0].mapCoord, '13.401,123.462');
+
+  assert.equal((await h.call('POST', '/api/isp-app/jobs/job-2/coord', {
+    token: s1Tok,
+    body: { mapCoord: '13.401,123.462' },
+  })).status, 403);
+
+  // staff1 gets 403 on harvest POST; staff2 (has 'harvest') passes through.
+  assert.equal((await h.call('POST', '/api/customers/vendo1/harvest', {
+    token: s1Tok,
+    body: { coins: 100 },
+  })).status, 403);
+
+  const s2Harvest = await h.call('POST', '/api/customers/vendo1/harvest', {
+    token: s2Tok,
+    body: { coins: 100 },
+  });
+  assert.equal(s2Harvest.status, 200);
+  assert.equal(s2Harvest.body.reached, true);
+});
