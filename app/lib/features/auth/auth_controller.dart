@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/isp_api.dart';
 import '../../core/config.dart';
 import '../../core/models/isp_user.dart';
+import '../../core/notifications/push_service.dart';
 import '../../core/storage/auth_storage.dart';
 
 class AuthState {
@@ -114,6 +115,7 @@ class AuthController extends Notifier<AuthState> {
 
   Future<void> logout() async {
     state = state.copyWith(loading: true, clearError: true);
+    await ref.read(pushControllerProvider.notifier).unregisterOnLogout();
     await _api.logout();
     await _storage.clear();
     _api.setToken(null);

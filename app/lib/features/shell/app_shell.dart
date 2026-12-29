@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/notifications/push_service.dart';
 import '../../core/update/app_update_service.dart';
 import '../auth/auth_controller.dart';
 import '../clients/clients_screen.dart';
@@ -49,6 +50,11 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(pushControllerProvider.notifier).initAndSync();
+      }
+    });
     if (!kIsWeb) {
       Future.microtask(() {
         if (mounted) {

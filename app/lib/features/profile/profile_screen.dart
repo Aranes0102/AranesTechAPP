@@ -11,6 +11,7 @@ import '../ops/tickets_controller.dart';
 import '../ops/tickets_screen.dart';
 import '../routers/routers_controller.dart';
 import '../shell/theme_controller.dart';
+import 'widgets/push_notifications_card.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -306,6 +307,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          const PushNotificationsCard(),
           const SizedBox(height: 12),
           Card(
             child: SwitchListTile(

@@ -1,5 +1,6 @@
 import 'package:aranestech_isp_app/core/api/isp_api.dart';
 import 'package:aranestech_isp_app/core/models/isp_user.dart';
+import 'package:aranestech_isp_app/core/notifications/push_service.dart';
 import 'package:aranestech_isp_app/core/storage/auth_storage.dart';
 import 'package:aranestech_isp_app/core/update/app_update_service.dart';
 import 'package:aranestech_isp_app/features/auth/login_screen.dart';
@@ -36,6 +37,24 @@ class _FakeIspApi extends IspApi {
 
   @override
   Future<IspUser> me() async => loginUser;
+
+  @override
+  Future<PushConfigResponse> getPushConfig() async =>
+      const PushConfigResponse(prefs: PushPrefs(enabled: false));
+
+  @override
+  Future<void> unregisterPushDevice({String? token, String? endpoint}) async {}
+}
+
+class _FakeFcmClient extends NativeFcmClient {
+  @override
+  Future<String?> initAndGetToken({bool requestPermission = false}) async => null;
+
+  @override
+  Future<String?> getTokenOnly() async => null;
+
+  @override
+  Future<void> deleteToken() async {}
 }
 
 class _FakeAppInfoClient extends AppInfoClient {
@@ -62,6 +81,7 @@ void main() {
           ispApiProvider.overrideWithValue(_FakeIspApi(loginUser: admin, failLogin: true)),
           authStorageProvider.overrideWithValue(AuthStorage(inMemoryOnly: true)),
           appInfoClientProvider.overrideWithValue(_FakeAppInfoClient()),
+          nativeFcmClientProvider.overrideWithValue(_FakeFcmClient()),
           appUpdateFetcherProvider.overrideWithValue(
             (_) async => const RemoteReleaseInfo(
               latestVersion: '1.0.0',
@@ -96,6 +116,7 @@ void main() {
           ispApiProvider.overrideWithValue(_FakeIspApi(loginUser: admin)),
           authStorageProvider.overrideWithValue(AuthStorage(inMemoryOnly: true)),
           appInfoClientProvider.overrideWithValue(_FakeAppInfoClient()),
+          nativeFcmClientProvider.overrideWithValue(_FakeFcmClient()),
           appUpdateFetcherProvider.overrideWithValue(
             (_) async => const RemoteReleaseInfo(
               latestVersion: '1.0.0',
@@ -148,6 +169,7 @@ void main() {
         ispApiProvider.overrideWithValue(fakeApi),
         authStorageProvider.overrideWithValue(storage),
         appInfoClientProvider.overrideWithValue(_FakeAppInfoClient()),
+        nativeFcmClientProvider.overrideWithValue(_FakeFcmClient()),
         appUpdateFetcherProvider.overrideWithValue(
           (_) async => const RemoteReleaseInfo(
             latestVersion: '1.0.0',
@@ -185,10 +207,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(themeModeProvider), ThemeMode.light);
 
-    await tester.scrollUntilVisible(find.byType(Switch), 150);
-    await tester.drag(find.byType(ListView), const Offset(0, -150));
+    await tester.scrollUntilVisible(find.text('Dark Mode'), 150);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.descendant(
+      of: find.widgetWithText(SwitchListTile, 'Dark Mode'),
+      matching: find.byType(Switch),
+    ));
     await tester.pumpAndSettle();
     expect(container.read(themeModeProvider), ThemeMode.dark);
 

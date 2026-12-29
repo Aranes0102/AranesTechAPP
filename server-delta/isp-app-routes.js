@@ -338,6 +338,7 @@ function createIspAppSupport(opts) {
     routerIdForEntry,
     isValidCoord,
     getStaffTabs,
+    pushService = null,
     now = () => Date.now(),
   } = opts;
 
@@ -992,6 +993,71 @@ function createIspAppSupport(opts) {
         },
       });
     });
+
+    app.get('/api/isp-app/push/config', requireIspAppUser, (req, res) => {
+      const u = currentUser(req);
+      if (!pushService) {
+        return res.json({
+          success: true,
+          error: '',
+          data: {
+            vapidPublicKey: '',
+            fcmEnabled: false,
+            webPushEnabled: false,
+            prefs: { enabled: false, dailySchedule: true, jobs: true, payments: true, tickets: true },
+            deviceCount: 0,
+          },
+        });
+      }
+      return res.json({
+        success: true,
+        error: '',
+        data: pushService.getConfigForUser(u.username),
+      });
+    });
+
+    app.post('/api/isp-app/push/register', requireIspAppUser, (req, res) => {
+      const u = currentUser(req);
+      if (!pushService) return res.status(503).json({ success: false, error: 'Push service unavailable.' });
+      const r = pushService.registerDevice(u.username, req.body || {});
+      if (!r.ok) return res.status(400).json({ success: false, error: r.error || 'Failed to register device.' });
+      return res.json({ success: true, error: '', data: r });
+    });
+
+    app.post('/api/isp-app/push/unregister', requireIspAppUser, (req, res) => {
+      const u = currentUser(req);
+      if (pushService) pushService.unregisterDevice(u.username, req.body || {});
+      return res.json({ success: true, error: '' });
+    });
+
+    app.post('/api/isp-app/push/prefs', requireIspAppUser, (req, res) => {
+      const u = currentUser(req);
+      if (!pushService) return res.status(503).json({ success: false, error: 'Push service unavailable.' });
+      const prefs = pushService.updatePrefs(u.username, req.body || {});
+      return res.json({ success: true, error: '', data: { prefs } });
+    });
+
+    app.post('/api/isp-app/push/test', requireIspAppUser, async (req, res) => {
+      const u = currentUser(req);
+      if (!pushService) return res.status(503).json({ success: false, error: 'Push service unavailable.' });
+      const cfg = pushService.getConfigForUser(u.username);
+      const r = await pushService.sendToUsers([u.username], {
+        title: 'AranesTech ISP Test',
+        body: 'Gumagana ang Push Notifications sa device na ito!',
+        url: '/isp-app/',
+        tag: 'isp-test',
+        data: { type: 'test' },
+      });
+      return res.json({
+        success: true,
+        error: '',
+        data: Object.assign({}, r, {
+          fcmEnabled: cfg.fcmEnabled,
+          webPushEnabled: cfg.webPushEnabled,
+          deviceCount: cfg.deviceCount,
+        }),
+      });
+    });
   }
 
   function buildCoordResolver(owner) {
@@ -1020,6 +1086,7 @@ function createIspAppSupport(opts) {
     resolveHeaderRouter,
     buildCoordResolver,
     registerRoutes,
+    push: pushService,
     // exposed for unit tests
     _internals: { verifyToken, issueTokenForUser, parseStrictCoord, sanitizeRoutePoints },
   };

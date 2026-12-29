@@ -6,6 +6,7 @@ import '../models/isp_dashboard_models.dart';
 import '../models/isp_user.dart';
 import '../models/map_models.dart';
 import '../models/ops_models.dart';
+import '../notifications/push_service.dart';
 
 class IspApiException implements Exception {
   const IspApiException(this.message, {this.statusCode});
@@ -317,6 +318,104 @@ class IspApi {
           ? Map<String, dynamic>.from(body['data'] as Map)
           : const <String, dynamic>{};
       return DiagnoseResult.fromJson(data);
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<PushConfigResponse> getPushConfig() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/isp-app/push/config',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Push config error').toString());
+      }
+      final data = body['data'] is Map
+          ? Map<String, dynamic>.from(body['data'] as Map)
+          : const <String, dynamic>{};
+      return PushConfigResponse.fromJson(data);
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> registerFcmToken(String token) async {
+    try {
+      await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/push/register',
+        data: {'platform': 'android', 'token': token},
+        options: _authOptions(),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> registerWebPushSubscription(Map<String, dynamic> sub) async {
+    try {
+      await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/push/register',
+        data: {'platform': 'web', 'subscription': sub},
+        options: _authOptions(),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> unregisterPushDevice({String? token, String? endpoint}) async {
+    try {
+      await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/push/unregister',
+        data: {
+          if (token != null && token.isNotEmpty) 'token': token,
+          if (endpoint != null && endpoint.isNotEmpty) 'endpoint': endpoint,
+        },
+        options: _authOptions(),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<PushPrefs> updatePushPrefs(PushPrefs prefs) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/push/prefs',
+        data: prefs.toJson(),
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      final data = body['data'] is Map
+          ? Map<String, dynamic>.from(body['data'] as Map)
+          : const <String, dynamic>{};
+      return data['prefs'] is Map
+          ? PushPrefs.fromJson(Map<String, dynamic>.from(data['prefs'] as Map))
+          : prefs;
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<({int sent, int failed, int deviceCount})> sendTestPush() async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/push/test',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      final data = body['data'] is Map
+          ? Map<String, dynamic>.from(body['data'] as Map)
+          : const <String, dynamic>{};
+      int n(dynamic v) => v is num ? v.toInt() : 0;
+      return (
+        sent: n(data['sent']),
+        failed: n(data['failed']),
+        deviceCount: n(data['deviceCount']),
+      );
     } on DioException catch (e) {
       _handleDioError(e);
     }

@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIspAppSupport } = require('./isp-app-routes');
+const { createIspPushService } = require('./isp-push-service');
 
 function createHarness() {
   let clock = 1_767_000_000_000;
@@ -547,4 +548,106 @@ test('POST /api/isp-app/diagnose checks router, WAN, vendo, hosts and updates ju
   assert.equal(okRes.body.data.newStatus, 'online');
   assert.equal(okRes.body.data.statusChanged, true);
   assert.equal(h.juanfiOffline['10.0.0.1|8728|api'].jf_d1, undefined);
+});
+
+test('isp-push-service registers devices, enforces prefs, prunes dead tokens, and sends 7 AM daily once', async () => {
+  const kv = new Map();
+  const dbStore = {
+    loadJSON: (k, def) => (kv.has(k) ? structuredClone(kv.get(k)) : def),
+    saveJSON: (k, v) => kv.set(k, structuredClone(v)),
+  };
+  const users = [
+    { username: 'admin', role: 'admin', owner: null, status: 'active' },
+    { username: 'crew1', role: 'staff', owner: 'admin', privileges: ['payments'], routerPrivileges: ['r1'], status: 'active' },
+    { username: 'sup1', role: 'staff', owner: 'admin', privileges: ['support'], routerPrivileges: ['r1'], status: 'active' },
+    { username: 'vendo1', role: 'customer', owner: 'admin', customerType: 'vendo', routerId: 'r1', status: 'active', nextHarvest: '2026-12-29' },
+  ];
+  const fcmSent = [];
+  const webSent = [];
+  const fakeAdmin = {
+    apps: [],
+    credential: { cert: (o) => o },
+    initializeApp: () => ({
+      messaging: () => ({
+        send: async (msg) => {
+          if (msg.token === 'dead-fcm') {
+            const err = new Error('unregistered');
+            err.code = 'messaging/registration-token-not-registered';
+            throw err;
+          }
+          fcmSent.push(msg);
+          return 'ok';
+        },
+      }),
+    }),
+  };
+  const fakeWebPush = {
+    setVapidDetails: () => {},
+    sendNotification: async (sub, payload) => {
+      if (sub.endpoint === 'https://push.local/dead') {
+        const err = new Error('gone');
+        err.statusCode = 410;
+        throw err;
+      }
+      webSent.push({ endpoint: sub.endpoint, payload: JSON.parse(payload) });
+    },
+  };
+
+  const push = createIspPushService({
+    dbStore,
+    loadUsers: () => users,
+    staffPayBook: () => ({ jobs: [{ id: 'j1', staff: 'crew1', kind: 'repair', at: '2026-12-29', done: false }] }),
+    billingInfo: () => ({}),
+    harvestInfo: (u) => (u.nextHarvest ? { nextHarvest: u.nextHarvest, harvestOverdue: false } : {}),
+    loadAllBindingLists: () => ({}),
+    rosDateToIso: () => '',
+    isOverdueYmd: (d) => d < '2026-12-29',
+    jobDone: (j) => !!j.done,
+    firebaseAdmin: fakeAdmin,
+    webPush: fakeWebPush,
+    env: {
+      FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ project_id: 'test' }),
+      VAPID_PUBLIC_KEY: 'pub-key',
+      VAPID_PRIVATE_KEY: 'priv-key',
+      VAPID_SUBJECT: 'mailto:test@aranestech.com',
+    },
+  });
+
+  // Register valid & dead tokens
+  assert.equal(push.registerDevice('crew1', { platform: 'android', token: 'good-fcm' }).ok, true);
+  assert.equal(push.registerDevice('crew1', { platform: 'android', token: 'dead-fcm' }).ok, true);
+  assert.equal(push.registerDevice('admin', {
+    subscription: { endpoint: 'https://push.local/admin', keys: { p256dh: 'p', auth: 'a' } },
+  }).ok, true);
+  assert.equal(push.registerDevice('sup1', {
+    subscription: { endpoint: 'https://push.local/dead', keys: { p256dh: 'p', auth: 'a' } },
+  }).ok, true);
+
+  // Payment notifies admin + crew1 (payments priv), NOT sup1
+  const payRes = await push.notifyNewPayment('admin', { id: 'p1', customerName: 'Juan', amount: '999', method: 'gcash', last4: '1234' });
+  assert.equal(payRes.sent, 2); // good-fcm + admin web
+  assert.equal(payRes.pruned, 1); // dead-fcm pruned
+  assert.equal(push.getConfigForUser('crew1').deviceCount, 1);
+
+  // Ticket notifies admin + sup1 (dead web endpoint pruned)
+  const tkRes = await push.notifyNewTicket('admin', { id: 't1', customerName: 'Maria', subject: 'No net' }, 'No net');
+  assert.equal(tkRes.pruned, 1);
+  assert.equal(push.getConfigForUser('sup1').deviceCount, 0);
+
+  // Disable jobs pref for crew1 -> notifyNewJob skips crew1
+  push.updatePrefs('crew1', { jobs: false });
+  const beforeFcm = fcmSent.length;
+  await push.notifyNewJob('admin', { id: 'j2', staff: 'crew1', kind: 'install', at: '2026-12-29' }, 'admin');
+  assert.equal(fcmSent.length, beforeFcm);
+
+  // 7:00 AM PH daily schedule (2026-12-29T07:05:00+08:00 == 2026-12-28T23:05:00Z)
+  const sevenAmPhMs = Date.parse('2026-12-28T23:05:00Z');
+  const d1 = await push.runDailyScheduleCheck(sevenAmPhMs);
+  assert.equal(d1.skipped, false);
+  assert.equal(d1.usersNotified, 2); // admin & crew1 both have due items
+
+  // Second check same day MUST skip (no duplicate 7 AM push)
+  const d2 = await push.runDailyScheduleCheck(sevenAmPhMs + 60_000);
+  assert.equal(d2.skipped, true);
+  assert.equal(d2.reason, 'already_sent');
 });
