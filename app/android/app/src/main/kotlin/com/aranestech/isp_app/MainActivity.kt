@@ -9,12 +9,26 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var appInfoChannel: MethodChannel? = null
+    private var pendingAuthLink: String? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.aranestech.isp_app/app_info")
-            .setMethodCallHandler { call, result ->
+        val initialLink = intent?.dataString
+        if (initialLink != null && initialLink.startsWith("aranestechisp://")) {
+            pendingAuthLink = initialLink
+        }
+
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.aranestech.isp_app/app_info")
+        appInfoChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getInitialAuthLink" -> {
+                        val link = pendingAuthLink
+                        pendingAuthLink = null
+                        result.success(link)
+                    }
                     "getVersion" -> {
                         try {
                             val info = packageManager.getPackageInfo(packageName, 0)
@@ -69,6 +83,20 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = intent.dataString
+        if (link != null && link.startsWith("aranestechisp://")) {
+            val ch = appInfoChannel
+            if (ch != null) {
+                ch.invokeMethod("onAuthLink", link)
+            } else {
+                pendingAuthLink = link
+            }
+        }
     }
 
     private fun launchGoogleMaps(lat: Double, lng: Double, label: String): Boolean {

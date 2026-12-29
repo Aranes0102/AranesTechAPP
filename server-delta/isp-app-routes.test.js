@@ -182,6 +182,7 @@ function createHarness() {
     },
     isValidCoord: () => true,
     getStaffTabs: () => [{ key: 'harvest', label: 'Harvest' }],
+    googleAuth: { googleReady: () => true },
     now: () => clock,
   });
   support.registerRoutes(app);
@@ -650,4 +651,129 @@ test('isp-push-service registers devices, enforces prefs, prunes dead tokens, an
   const d2 = await push.runDailyScheduleCheck(sevenAmPhMs + 60_000);
   assert.equal(d2.skipped, true);
   assert.equal(d2.reason, 'already_sent');
+});
+
+test('permanent token never expires and supports per-device logout & password change revocation', async () => {
+  const h = createHarness();
+  const loginA = await h.call('POST', '/api/isp-app/login', { body: { username: 'admin', password: 'admin' } });
+  const loginB = await h.call('POST', '/api/isp-app/login', { body: { username: 'admin', password: 'admin' } });
+  assert.equal(loginA.status, 200);
+  assert.equal(loginB.status, 200);
+  const tokenA = loginA.body.data.token;
+  const tokenB = loginB.body.data.token;
+  assert.notEqual(tokenA, tokenB);
+
+  // Advance clock by 10 years — both tokens stay valid!
+  h.advanceMs(10 * 365 * 24 * 60 * 60 * 1000);
+  const meA = await h.call('GET', '/api/isp-app/me', { token: tokenA });
+  assert.equal(meA.status, 200);
+  assert.equal(meA.body.data.permanent, true);
+  assert.equal(meA.body.data.refreshedToken, undefined);
+
+  // Logout device A revokes ONLY token A; device B stays signed in
+  const logoutA = await h.call('POST', '/api/isp-app/logout', { token: tokenA });
+  assert.equal(logoutA.status, 200);
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: tokenA })).status, 401);
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: tokenB })).status, 200);
+
+  // Changing passwordHash revokes device B too
+  const adminUser = h.users.find((u) => u.username === 'admin');
+  adminUser.passwordHash = 'hash-admin-new';
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: tokenB })).status, 401);
+});
+
+test('legacy non-permanent token auto-upgrades to permanent token on /api/isp-app/me', async () => {
+  const h = createHarness();
+  const crypto = require('crypto');
+  const legacyPayload = Buffer.from(JSON.stringify({
+    typ: 'isp-app',
+    u: 'admin',
+    pf: crypto.createHash('sha256').update('hash-admin').digest('hex').slice(0, 16),
+    iat: 1_767_000_000_000,
+    exp: 1_767_000_000_000 + 86_400_000,
+  })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  const sig = crypto.createHmac('sha256', 'test-secret-key-123').update(legacyPayload).digest('base64')
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  const legacyToken = `${legacyPayload}.${sig}`;
+
+  const meRes = await h.call('GET', '/api/isp-app/me', { token: legacyToken });
+  assert.equal(meRes.status, 200);
+  const refreshed = meRes.body.data.refreshedToken;
+  assert.ok(refreshed && refreshed !== legacyToken);
+
+  // Advance 10 years: legacy fails, refreshed permanent token stays valid
+  h.advanceMs(10 * 365 * 24 * 60 * 60 * 1000);
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: legacyToken })).status, 401);
+  assert.equal((await h.call('GET', '/api/isp-app/me', { token: refreshed })).status, 200);
+});
+
+test('Google Sign-In web exchange, native handoff polling, and role/status enforcement', async () => {
+  const h = createHarness();
+  h.users.find((u) => u.username === 'admin').email = 'owner@aranestech.com';
+  h.users.find((u) => u.username === 'staff1').email = 'crew1@aranestech.com';
+  h.users.find((u) => u.username === 'vendo1').email = 'cust@aranestech.com';
+
+  // Config enabled
+  const cfg = await h.call('GET', '/api/isp-app/google/config');
+  assert.equal(cfg.status, 200);
+  assert.equal(cfg.body.data.enabled, true);
+
+  // Web exchange binds googleSub & is single-use
+  const webCb = h.support.completeGoogleCallback({
+    googleProfile: { sub: 'g-admin-1', email: 'owner@aranestech.com', name: 'Owner' },
+  });
+  assert.equal(webCb.ok, true);
+  assert.equal(h.users.find((u) => u.username === 'admin').googleSub, 'g-admin-1');
+
+  const ex1 = await h.call('POST', '/api/isp-app/google/exchange', { body: { code: webCb.code } });
+  assert.equal(ex1.status, 200);
+  assert.equal(ex1.body.data.user.username, 'admin');
+  assert.ok(ex1.body.data.token);
+  const ex2 = await h.call('POST', '/api/isp-app/google/exchange', { body: { code: webCb.code } });
+  assert.equal(ex2.status, 401);
+
+  // Native handoff polling
+  const init = await h.call('POST', '/api/isp-app/google/init');
+  assert.equal(init.status, 200);
+  const { handoffId, pollSecret } = init.body.data;
+
+  const pPending = await h.call('POST', '/api/isp-app/google/poll', { body: { handoffId, pollSecret } });
+  assert.equal(pPending.status, 200);
+  assert.equal(pPending.body.data.status, 'pending');
+
+  const pBadSecret = await h.call('POST', '/api/isp-app/google/poll', { body: { handoffId, pollSecret: 'wrong-secret' } });
+  assert.equal(pBadSecret.status, 401);
+
+  const natCb = h.support.completeGoogleCallback({
+    handoffId,
+    googleProfile: { sub: 'g-staff-1', email: 'crew1@aranestech.com', name: 'Crew' },
+  });
+  assert.equal(natCb.ok, true);
+
+  const pDone = await h.call('POST', '/api/isp-app/google/poll', { body: { handoffId, pollSecret } });
+  assert.equal(pDone.status, 200);
+  assert.equal(pDone.body.data.status, 'authenticated');
+  assert.equal(pDone.body.data.user.username, 'staff1');
+  assert.ok(pDone.body.data.token);
+
+  // Reject customer / unlinked / disabled
+  const custCb = h.support.completeGoogleCallback({
+    googleProfile: { sub: 'g-cust', email: 'cust@aranestech.com', name: 'Cust' },
+  });
+  assert.equal(custCb.ok, false);
+  const unknownCb = h.support.completeGoogleCallback({
+    googleProfile: { sub: 'g-none', email: 'nobody@aranestech.com', name: 'Nobody' },
+  });
+  assert.equal(unknownCb.ok, false);
+  h.users.find((u) => u.username === 'staff1').status = 'disabled';
+  const initDis = await h.call('POST', '/api/isp-app/google/init');
+  h.support.completeGoogleCallback({
+    handoffId: initDis.body.data.handoffId,
+    googleProfile: { sub: 'g-staff-1', email: 'crew1@aranestech.com', name: 'Crew' },
+  });
+  const pDis = await h.call('POST', '/api/isp-app/google/poll', {
+    body: { handoffId: initDis.body.data.handoffId, pollSecret: initDis.body.data.pollSecret },
+  });
+  assert.equal(pDis.status, 200);
+  assert.equal(pDis.body.data.status, 'error');
 });

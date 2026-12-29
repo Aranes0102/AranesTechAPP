@@ -12,6 +12,16 @@ const MAX_ROUTE_POINTS = 120;
 const KV_REVOCATIONS_KEY = 'isp-app-revocations';
 const KV_GPS_KEY = 'isp-staff-gps';
 const KV_NETMAP_KEY = 'netmap-nodes';
+const GOOGLE_HANDOFF_TTL_MS = 5 * 60 * 1000;
+const GOOGLE_EXCHANGE_TTL_MS = 3 * 60 * 1000;
+const MAX_REVOKED_JTIS = 500;
+const PUBLIC_ISP_APP_PATHS = new Set([
+  '/api/isp-app/login',
+  '/api/isp-app/google/config',
+  '/api/isp-app/google/init',
+  '/api/isp-app/google/poll',
+  '/api/isp-app/google/exchange',
+]);
 
 function toBase64Url(input) {
   return Buffer.from(input)
@@ -339,6 +349,8 @@ function createIspAppSupport(opts) {
     isValidCoord,
     getStaffTabs,
     pushService = null,
+    googleAuth = null,
+    hanapinSaGoogle = null,
     now = () => Date.now(),
   } = opts;
 
@@ -347,6 +359,104 @@ function createIspAppSupport(opts) {
   const secretKey = String(tokenSecret);
   let gpsStore = null;
   let lastPersistAt = 0;
+  const googleHandoffs = new Map();
+  const googleExchangeCodes = new Map();
+
+  function pruneGoogleMaps() {
+    const ts = now();
+    for (const [k, v] of googleHandoffs) {
+      if (!v || ts >= v.expiresAt) googleHandoffs.delete(k);
+    }
+    for (const [k, v] of googleExchangeCodes) {
+      if (!v || ts >= v.expiresAt) googleExchangeCodes.delete(k);
+    }
+  }
+
+  function isGoogleReady() {
+    return !!(googleAuth && typeof googleAuth.googleReady === 'function' && googleAuth.googleReady());
+  }
+
+  function validateGoogleIspUser(googleProfile) {
+    if (!googleProfile || !googleProfile.sub || !googleProfile.email) {
+      return { ok: false, error: 'Kulang ang impormasyon galing sa Google.' };
+    }
+    const users = loadUsers();
+    let u = null;
+    if (typeof hanapinSaGoogle === 'function') {
+      u = hanapinSaGoogle(users, googleProfile);
+    } else {
+      const subStr = String(googleProfile.sub);
+      const emailLower = String(googleProfile.email).toLowerCase();
+      u =
+        users.find((x) => x && x.role !== 'customer' && x.role !== 'suki' && x.googleSub && String(x.googleSub) === subStr) ||
+        users.find((x) => x && x.role !== 'customer' && x.role !== 'suki' && x.email && String(x.email).toLowerCase() === emailLower) ||
+        null;
+    }
+    if (!u) {
+      return {
+        ok: false,
+        error: 'Walang Admin/Staff account na nakatali sa Google na ito. Mag-login muna gamit ang username at password o i-link ang email sa Dashboard.',
+      };
+    }
+    if (!ALLOWED_ROLES.has(u.role)) {
+      return {
+        ok: false,
+        error: 'Para sa Admin at Staff lang ang AranesTech ISP app.',
+      };
+    }
+    if (u.status === 'pending') {
+      return {
+        ok: false,
+        error: 'Naka-pending pa ang account mo — hintayin ang approval ng admin.',
+      };
+    }
+    if (u.status === 'disabled') {
+      return {
+        ok: false,
+        error: 'Na-disable ang account mo. Makipag-ugnayan sa admin.',
+      };
+    }
+    if (!u.googleSub && googleProfile.sub) {
+      u.googleSub = String(googleProfile.sub);
+      if (typeof saveUsers === 'function') saveUsers(users);
+    }
+    return { ok: true, user: u };
+  }
+
+  function completeGoogleCallback({ handoffId = '', googleProfile }) {
+    pruneGoogleMaps();
+    const res = validateGoogleIspUser(googleProfile);
+    const cleanHandoff = String(handoffId || '').trim();
+    const entry = cleanHandoff ? googleHandoffs.get(cleanHandoff) : null;
+    if (!res.ok) {
+      if (entry) {
+        entry.status = 'error';
+        entry.error = res.error;
+      }
+      return { ok: false, code: '', error: res.error };
+    }
+    const code = crypto.randomBytes(24).toString('hex');
+    googleExchangeCodes.set(code, {
+      username: res.user.username,
+      expiresAt: now() + GOOGLE_EXCHANGE_TTL_MS,
+    });
+    if (entry) {
+      entry.status = 'ready';
+      entry.code = code;
+      entry.error = '';
+    }
+    return { ok: true, code, error: '' };
+  }
+
+  function failGoogleHandoff(handoffId, errorMessage) {
+    pruneGoogleMaps();
+    const cleanHandoff = String(handoffId || '').trim();
+    const entry = cleanHandoff ? googleHandoffs.get(cleanHandoff) : null;
+    if (entry) {
+      entry.status = 'error';
+      entry.error = String(errorMessage || 'Nabigo ang pag-sign in sa Google.');
+    }
+  }
 
   function loadRevocations() {
     const raw = dbStore.loadJSON(KV_REVOCATIONS_KEY, {});
@@ -400,7 +510,9 @@ function createIspAppSupport(opts) {
       return null;
     }
     if (!data || data.typ !== 'isp-app' || typeof data.u !== 'string') return null;
-    if (!Number.isFinite(Number(data.exp)) || Number(data.exp) <= now()) return null;
+    if (data.perm !== true) {
+      if (!Number.isFinite(Number(data.exp)) || Number(data.exp) <= now()) return null;
+    }
     if (!Number.isFinite(Number(data.iat))) return null;
     return data;
   }
@@ -411,8 +523,9 @@ function createIspAppSupport(opts) {
       typ: 'isp-app',
       u: u.username,
       pf: passwordFingerprint(u.passwordHash),
+      jti: crypto.randomBytes(12).toString('hex'),
+      perm: true,
       iat,
-      exp: iat + TOKEN_TTL_MS,
     });
   }
 
@@ -426,13 +539,16 @@ function createIspAppSupport(opts) {
         const u = users.find((x) => x.username === claims.u);
         const revocations = loadRevocations();
         const revokedBefore = Number(revocations[claims.u] || 0);
+        const revokedJtis = revocations.__jti && typeof revocations.__jti === 'object' ? revocations.__jti : null;
+        const jtiRevoked = !!(claims.jti && revokedJtis && revokedJtis[claims.jti]);
         const validUser =
           u &&
           ALLOWED_ROLES.has(u.role) &&
           u.status !== 'pending' &&
           u.status !== 'disabled' &&
           passwordFingerprint(u.passwordHash) === claims.pf &&
-          Number(claims.iat) > revokedBefore;
+          Number(claims.iat) > revokedBefore &&
+          !jtiRevoked;
         if (validUser) {
           req.ispAppUser = {
             username: u.username,
@@ -444,8 +560,9 @@ function createIspAppSupport(opts) {
             routerPrivileges: Array.isArray(u.routerPrivileges) ? u.routerPrivileges.slice() : [],
           };
           req.ispAppToken = token;
+          req.ispAppClaims = claims;
         }
-      } else if (String(req.path || '').startsWith('/api/isp-app/') && req.path !== '/api/isp-app/login') {
+      } else if (String(req.path || '').startsWith('/api/isp-app/') && !PUBLIC_ISP_APP_PATHS.has(req.path)) {
         return res.status(401).json({ success: false, error: 'Invalid o expired na session token.' });
       }
     }
@@ -531,11 +648,159 @@ function createIspAppSupport(opts) {
       });
     });
 
+    app.get('/api/isp-app/google/config', (_req, res) => {
+      return res.json({
+        success: true,
+        error: '',
+        data: { enabled: isGoogleReady() },
+      });
+    });
+
+    app.post('/api/isp-app/google/init', (_req, res) => {
+      if (!isGoogleReady()) {
+        return res.status(503).json({
+          success: false,
+          error: 'Hindi pa naka-setup ang Google Sign-In sa server.',
+        });
+      }
+      pruneGoogleMaps();
+      const handoffId = crypto.randomBytes(16).toString('hex');
+      const pollSecret = crypto.randomBytes(24).toString('hex');
+      googleHandoffs.set(handoffId, {
+        pollSecret,
+        status: 'pending',
+        code: '',
+        error: '',
+        expiresAt: now() + GOOGLE_HANDOFF_TTL_MS,
+      });
+      return res.json({
+        success: true,
+        error: '',
+        data: {
+          handoffId,
+          pollSecret,
+          startUrl: `/api/auth/google/start?mode=isp-app-native&handoff=${handoffId}`,
+        },
+      });
+    });
+
+    app.post('/api/isp-app/google/poll', (req, res) => {
+      pruneGoogleMaps();
+      const handoffId = String((req.body && req.body.handoffId) || '').trim();
+      const pollSecret = String((req.body && req.body.pollSecret) || '').trim();
+      if (!handoffId || !pollSecret) {
+        return res.status(400).json({ success: false, error: 'Kulang ang handoff details.' });
+      }
+      const entry = googleHandoffs.get(handoffId);
+      if (!entry) {
+        return res.status(410).json({ success: false, error: 'Nag-expire ang Google Sign-In session. Subukan ulit.' });
+      }
+      const expectedBuf = Buffer.from(entry.pollSecret);
+      const providedBuf = Buffer.from(pollSecret);
+      if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+        return res.status(401).json({ success: false, error: 'Invalid na poll secret.' });
+      }
+      if (entry.status === 'pending') {
+        return res.json({ success: true, error: '', data: { status: 'pending' } });
+      }
+      googleHandoffs.delete(handoffId);
+      if (entry.status === 'error') {
+        return res.json({
+          success: true,
+          error: '',
+          data: { status: 'error', error: entry.error || 'Nabigo ang pag-sign in sa Google.' },
+        });
+      }
+      const codeEntry = entry.code ? googleExchangeCodes.get(entry.code) : null;
+      if (entry.code) googleExchangeCodes.delete(entry.code);
+      if (!codeEntry) {
+        return res.json({
+          success: true,
+          error: '',
+          data: { status: 'error', error: 'Nag-expire ang Google sign-in code. Subukan ulit.' },
+        });
+      }
+      const u = loadUsers().find((x) => x.username === codeEntry.username);
+      if (!u || !ALLOWED_ROLES.has(u.role) || u.status === 'pending' || u.status === 'disabled') {
+        return res.json({
+          success: true,
+          error: '',
+          data: { status: 'error', error: 'Hindi pinapayagan o disabled ang account.' },
+        });
+      }
+      const token = issueTokenForUser(u);
+      return res.json({
+        success: true,
+        error: '',
+        data: {
+          status: 'authenticated',
+          token,
+          user: sanitizeUser(u),
+          staffTabs: typeof getStaffTabs === 'function' ? getStaffTabs() : [],
+        },
+      });
+    });
+
+    app.post('/api/isp-app/google/exchange', (req, res) => {
+      pruneGoogleMaps();
+      const code = String((req.body && req.body.code) || '').trim();
+      if (!code) {
+        return res.status(400).json({ success: false, error: 'Walang Google sign-in code.' });
+      }
+      const codeEntry = googleExchangeCodes.get(code);
+      googleExchangeCodes.delete(code);
+      if (!codeEntry) {
+        return res.status(401).json({ success: false, error: 'Invalid o nag-expire na ang Google sign-in code.' });
+      }
+      const u = loadUsers().find((x) => x.username === codeEntry.username);
+      if (!u || !ALLOWED_ROLES.has(u.role)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Para sa Admin at Staff lang ang AranesTech ISP app.',
+        });
+      }
+      if (u.status === 'pending') {
+        return res.status(403).json({
+          success: false,
+          error: 'Naka-pending pa ang account mo — hintayin ang approval ng admin.',
+        });
+      }
+      if (u.status === 'disabled') {
+        return res.status(403).json({
+          success: false,
+          error: 'Na-disable ang account mo. Makipag-ugnayan sa admin.',
+        });
+      }
+      const token = issueTokenForUser(u);
+      return res.json({
+        success: true,
+        error: '',
+        data: {
+          token,
+          user: sanitizeUser(u),
+          staffTabs: typeof getStaffTabs === 'function' ? getStaffTabs() : [],
+        },
+      });
+    });
+
     app.post('/api/isp-app/logout', requireIspAppUser, (req, res) => {
       const u = currentUser(req);
       const revocations = loadRevocations();
-      // +1 guarantees any token issued within the same millisecond is also invalidated.
-      revocations[u.username] = now() + 1;
+      if (req.ispAppClaims && req.ispAppClaims.jti) {
+        const jtis = (revocations.__jti && typeof revocations.__jti === 'object') ? Object.assign({}, revocations.__jti) : {};
+        jtis[req.ispAppClaims.jti] = now();
+        const entries = Object.entries(jtis);
+        if (entries.length > MAX_REVOKED_JTIS) {
+          entries.sort((a, b) => Number(a[1]) - Number(b[1]));
+          const trimmed = entries.slice(entries.length - MAX_REVOKED_JTIS);
+          revocations.__jti = Object.fromEntries(trimmed);
+        } else {
+          revocations.__jti = jtis;
+        }
+      } else {
+        // +1 guarantees any legacy token issued within the same millisecond is also invalidated.
+        revocations[u.username] = now() + 1;
+      }
       saveRevocations(revocations);
 
       const owner = routerListOwner(req);
@@ -563,13 +828,18 @@ function createIspAppSupport(opts) {
       if (!full) {
         return res.status(401).json({ success: false, error: 'Hindi mahanap ang account.' });
       }
+      const data = {
+        user: sanitizeUser(full),
+        staffTabs: typeof getStaffTabs === 'function' ? getStaffTabs() : [],
+        permanent: true,
+      };
+      if (req.ispAppClaims && req.ispAppClaims.perm !== true) {
+        data.refreshedToken = issueTokenForUser(full);
+      }
       return res.json({
         success: true,
         error: '',
-        data: {
-          user: sanitizeUser(full),
-          staffTabs: typeof getStaffTabs === 'function' ? getStaffTabs() : [],
-        },
+        data,
       });
     });
 
@@ -1086,6 +1356,8 @@ function createIspAppSupport(opts) {
     resolveHeaderRouter,
     buildCoordResolver,
     registerRoutes,
+    completeGoogleCallback,
+    failGoogleHandoff,
     push: pushService,
     // exposed for unit tests
     _internals: { verifyToken, issueTokenForUser, parseStrictCoord, sanitizeRoutePoints },

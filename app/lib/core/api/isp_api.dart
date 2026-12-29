@@ -27,6 +27,30 @@ class LoginResult {
   final IspUser user;
 }
 
+class GoogleHandoffInit {
+  const GoogleHandoffInit({
+    required this.handoffId,
+    required this.pollSecret,
+    required this.startUrl,
+  });
+
+  final String handoffId;
+  final String pollSecret;
+  final String startUrl;
+}
+
+class GooglePollResult {
+  const GooglePollResult({
+    required this.status,
+    this.login,
+    this.error,
+  });
+
+  final String status;
+  final LoginResult? login;
+  final String? error;
+}
+
 class HarvestSubmitResult {
   const HarvestSubmitResult({
     required this.duplicate,
@@ -61,9 +85,16 @@ class IspApi {
   void Function()? _onUnauthorized;
 
   String? _inMemoryToken;
+  String? _lastRefreshedToken;
 
   void setToken(String? token) {
     _inMemoryToken = token;
+  }
+
+  String? takeRefreshedToken() {
+    final t = _lastRefreshedToken;
+    _lastRefreshedToken = null;
+    return t;
   }
 
   void setUnauthorizedHandler(void Function()? handler) {
@@ -146,7 +177,107 @@ class IspApi {
         throw IspApiException((body['error'] ?? 'Session invalid.').toString(), statusCode: 401);
       }
       final data = Map<String, dynamic>.from(body['data'] as Map);
+      final refreshed = data['refreshedToken']?.toString().trim() ?? '';
+      if (refreshed.isNotEmpty) {
+        _lastRefreshedToken = refreshed;
+        _inMemoryToken = refreshed;
+      }
       return IspUser.fromJson(Map<String, dynamic>.from(data['user'] as Map));
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<bool> isGoogleSignInEnabled() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/isp-app/google/config',
+      );
+      final body = res.data ?? const {};
+      final data = body['data'];
+      return body['success'] == true && data is Map && data['enabled'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<GoogleHandoffInit> initGoogleSignIn() async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/google/init',
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi masimulan ang Google Sign-In.').toString(),
+        );
+      }
+      final data = Map<String, dynamic>.from(body['data'] as Map);
+      return GoogleHandoffInit(
+        handoffId: (data['handoffId'] ?? '').toString(),
+        pollSecret: (data['pollSecret'] ?? '').toString(),
+        startUrl: (data['startUrl'] ?? '').toString(),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<GooglePollResult> pollGoogleSignIn({
+    required String handoffId,
+    required String pollSecret,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/google/poll',
+        data: {'handoffId': handoffId, 'pollSecret': pollSecret},
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Nabigo ang Google Sign-In.').toString(),
+        );
+      }
+      final data = Map<String, dynamic>.from(body['data'] as Map);
+      final status = (data['status'] ?? 'pending').toString();
+      if (status == 'authenticated') {
+        final token = (data['token'] ?? '').toString();
+        final user =
+            IspUser.fromJson(Map<String, dynamic>.from(data['user'] as Map));
+        _inMemoryToken = token;
+        return GooglePollResult(
+          status: status,
+          login: LoginResult(token: token, user: user),
+        );
+      }
+      return GooglePollResult(
+        status: status,
+        error: data['error']?.toString(),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<LoginResult> exchangeGoogleCode(String code) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/google/exchange',
+        data: {'code': code.trim()},
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Invalid o nag-expire ang Google Sign-In code.')
+              .toString(),
+        );
+      }
+      final data = Map<String, dynamic>.from(body['data'] as Map);
+      final token = (data['token'] ?? '').toString();
+      final user =
+          IspUser.fromJson(Map<String, dynamic>.from(data['user'] as Map));
+      _inMemoryToken = token;
+      return LoginResult(token: token, user: user);
     } on DioException catch (e) {
       _handleDioError(e);
     }

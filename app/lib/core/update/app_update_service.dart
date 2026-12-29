@@ -95,6 +95,15 @@ class AppInfoClient {
     return const AppVersionInfo(versionName: '1.0.0', buildNumber: 1);
   }
 
+  Future<String?> getInitialAuthLink() async {
+    if (kIsWeb) return null;
+    try {
+      return await _appInfoChannel.invokeMethod<String>('getInitialAuthLink');
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<bool> openUrl(String url) async {
     final clean = url.trim();
     if (clean.isEmpty) return false;
