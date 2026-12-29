@@ -57,7 +57,7 @@ jobs:
         run: |
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > app/android/app/aranestech-isp-release.jks
           printf '%s\n' "$ANDROID_KEY_PROPERTIES" | tr -d '\r' | sed 's|^storeFile=.*|storeFile=aranestech-isp-release.jks|' > app/android/key.properties
-          chmod +x app/android/gradlew
+          if [ -f app/android/gradlew ]; then chmod +x app/android/gradlew; fi
 
       - name: Push Shorebird patch (Android)
         working-directory: app
