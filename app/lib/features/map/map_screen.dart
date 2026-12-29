@@ -392,6 +392,37 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         onMarkJobDone: !target.isJob
             ? null
             : () => _confirmMarkJobDone(target),
+        onRecordPayment: (target.kind == MapTargetKind.billing ||
+                (target.vendo != null && !target.vendo!.isPercentage))
+            ? () => _openRecordPaymentDialog(target)
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _openRecordPaymentDialog(MapTarget target) async {
+    final defaultAmt = (target.task?.dueTotal ?? 0) > 0
+        ? target.task!.dueTotal.toStringAsFixed(0)
+        : (target.task?.amount ?? '');
+    final chosen = await showDialog<double>(
+      context: context,
+      builder: (_) => _CashPaymentDialog(
+        title: target.title,
+        initialAmount: defaultAmt,
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final err = await ref.read(mapControllerProvider.notifier).recordCustomerPayment(
+          username: target.id,
+          amount: chosen,
+        );
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          err ?? 'Recorded ₱${chosen.toStringAsFixed(0)} for ${target.title}!',
+        ),
       ),
     );
   }
@@ -684,6 +715,73 @@ class _OwnLocationDot extends StatelessWidget {
               border: Border.all(color: Colors.white, width: 3),
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _CashPaymentDialog extends StatefulWidget {
+  const _CashPaymentDialog({required this.title, required this.initialAmount});
+
+  final String title;
+  final String initialAmount;
+
+  @override
+  State<_CashPaymentDialog> createState() => _CashPaymentDialogState();
+}
+
+class _CashPaymentDialogState extends State<_CashPaymentDialog> {
+  late final TextEditingController _amtCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _amtCtrl = TextEditingController(text: widget.initialAmount);
+  }
+
+  @override
+  void dispose() {
+    _amtCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Cash Payment · ${widget.title}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Itala ang cash payment direkta sa aranestech.com para umusad ang next due date.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _amtCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Amount (₱)',
+              prefixIcon: Icon(Icons.payments_outlined),
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final amt = double.tryParse(_amtCtrl.text.trim());
+            if (amt == null || amt <= 0) return;
+            Navigator.pop(context, amt);
+          },
+          child: const Text('Record Payment'),
+        ),
       ],
     );
   }

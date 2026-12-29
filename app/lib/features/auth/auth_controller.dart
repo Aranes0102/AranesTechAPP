@@ -42,6 +42,7 @@ class AuthState {
 class AuthController extends Notifier<AuthState> {
   @override
   AuthState build() {
+    ref.read(ispApiProvider).setUnauthorizedHandler(handleUnauthorized);
     Future.microtask(_restore);
     return const AuthState();
   }

@@ -143,6 +143,8 @@ void main() {
     expect(container.read(themeModeProvider), ThemeMode.light);
 
     await tester.scrollUntilVisible(find.byType(Switch), 150);
+    await tester.drag(find.byType(ListView), const Offset(0, -150));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(container.read(themeModeProvider), ThemeMode.dark);

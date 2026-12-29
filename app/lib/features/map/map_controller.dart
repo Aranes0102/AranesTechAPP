@@ -376,6 +376,21 @@ class MapController extends Notifier<MapState> {
     return saveTargetCoord(target, GeoCoord(ll.latitude, ll.longitude));
   }
 
+  Future<String?> recordCustomerPayment({
+    required String username,
+    required double amount,
+  }) async {
+    try {
+      await _api.recordCustomerPayment(username: username, amount: amount);
+      await loadAll();
+      return null;
+    } on IspApiException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'Hindi ma-record ang bayad.';
+    }
+  }
+
   Future<String?> markJobDone(String jobId) async {
     try {
       await _api.markJobDone(jobId: jobId, done: true);

@@ -2,6 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../auth/auth_controller.dart';
 import '../map/map_controller.dart';
+import '../ops/payments_controller.dart';
+import '../ops/payments_screen.dart';
+import '../ops/sales_screen.dart';
 import '../ops/staff_pay_screen.dart';
 import '../ops/tickets_controller.dart';
 import '../ops/tickets_screen.dart';
@@ -24,6 +27,7 @@ class ProfileScreen extends ConsumerWidget {
         .where((t) => t.overdue)
         .length;
     final openTickets = ref.watch(ticketsControllerProvider).openCount;
+    final pendingPayments = ref.watch(paymentsControllerProvider).pendingCount;
     final offlineRouters = ref
         .watch(routersControllerProvider)
         .reachability
@@ -185,6 +189,13 @@ class ProfileScreen extends ConsumerWidget {
                               ? Colors.orange.shade800
                               : Colors.grey.shade600,
                         ),
+                      if (user.canViewPayments)
+                        _AlertPill(
+                          label: 'Pending Pay: $pendingPayments',
+                          color: pendingPayments > 0
+                              ? Colors.deepOrange.shade700
+                              : Colors.grey.shade600,
+                        ),
                       if (user.canViewRouters)
                         _AlertPill(
                           label: 'Offline Routers: $offlineRouters',
@@ -209,6 +220,32 @@ class ProfileScreen extends ConsumerWidget {
                       ),
                     ),
                   ],
+                  if (user.canViewPayments)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.fact_check_outlined),
+                      title: const Text('Customer Payments'),
+                      subtitle: const Text('Review & approve GCash/Maya proofs'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PaymentsScreen(),
+                        ),
+                      ),
+                    ),
+                  if (user.canViewSales)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.bar_chart_rounded),
+                      title: const Text('Sales / Coin Board'),
+                      subtitle: const Text('Today, 7-day & 30-day vendo revenue'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const SalesScreen(),
+                        ),
+                      ),
+                    ),
                   if (user.canViewStaffPay)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
@@ -241,7 +278,7 @@ class ProfileScreen extends ConsumerWidget {
             child: ListTile(
               leading: const Icon(Icons.cloud_done_outlined),
               title: const Text('Server'),
-              subtitle: const Text('https://aranestech.com · Phases 1–3'),
+              subtitle: const Text('https://aranestech.com · Phases 1–4'),
               trailing: Text(
                 'v1.0.0',
                 style: textTheme.labelMedium?.copyWith(

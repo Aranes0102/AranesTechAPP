@@ -257,3 +257,160 @@ class StaffPaySnapshot {
     );
   }
 }
+
+class CustomerPaymentRequest {
+  const CustomerPaymentRequest({
+    required this.id,
+    required this.customerUsername,
+    required this.customerName,
+    required this.amount,
+    required this.method,
+    this.last4 = '',
+    this.screenshotFile = '',
+    this.status = 'pending',
+    this.at = '',
+    this.note = '',
+    this.decidedAt = '',
+    this.decidedBy = '',
+  });
+
+  final String id;
+  final String customerUsername;
+  final String customerName;
+  final double amount;
+  final String method;
+  final String last4;
+  final String screenshotFile;
+  /// 'pending' | 'approved' | 'rejected'
+  final String status;
+  final String at;
+  final String note;
+  final String decidedAt;
+  final String decidedBy;
+
+  bool get isPending => status == 'pending';
+  bool get hasScreenshot => screenshotFile.trim().isNotEmpty;
+
+  factory CustomerPaymentRequest.fromJson(Map<String, dynamic> json) =>
+      CustomerPaymentRequest(
+        id: _asStr(json['id']),
+        customerUsername: _asStr(json['customerUsername']),
+        customerName: _asStr(json['customerName']).isNotEmpty
+            ? _asStr(json['customerName'])
+            : _asStr(json['customerUsername']),
+        amount: _asDouble(json['amount']),
+        method: _asStr(json['method']).toLowerCase(),
+        last4: _asStr(json['last4']),
+        screenshotFile: _asStr(json['screenshotFile']),
+        status: _asStr(json['status']).isEmpty ? 'pending' : _asStr(json['status']),
+        at: _asStr(json['at']),
+        note: _asStr(json['note']),
+        decidedAt: _asStr(json['decidedAt']),
+        decidedBy: _asStr(json['decidedBy']),
+      );
+}
+
+class CoinBucket {
+  const CoinBucket({this.count = 0, this.amount = 0});
+
+  final int count;
+  final double amount;
+
+  factory CoinBucket.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const CoinBucket();
+    return CoinBucket(
+      count: _asInt(json['n']),
+      amount: _asDouble(json['amount']),
+    );
+  }
+}
+
+class CoinBoardRow {
+  const CoinBoardRow({
+    required this.vendoName,
+    required this.routerId,
+    required this.routerLabel,
+    this.linked = false,
+    this.last = '',
+    this.today = const CoinBucket(),
+    this.week = const CoinBucket(),
+    this.month = const CoinBucket(),
+  });
+
+  final String vendoName;
+  final String routerId;
+  final String routerLabel;
+  final bool linked;
+  final String last;
+  final CoinBucket today;
+  final CoinBucket week;
+  final CoinBucket month;
+
+  factory CoinBoardRow.fromJson(Map<String, dynamic> json) => CoinBoardRow(
+        vendoName: _asStr(json['vendoName']),
+        routerId: _asStr(json['routerId']),
+        routerLabel: _asStr(json['routerLabel']),
+        linked: _asBool(json['linked']),
+        last: _asStr(json['last']),
+        today: CoinBucket.fromJson(
+          json['today'] is Map ? Map<String, dynamic>.from(json['today'] as Map) : null,
+        ),
+        week: CoinBucket.fromJson(
+          json['week'] is Map ? Map<String, dynamic>.from(json['week'] as Map) : null,
+        ),
+        month: CoinBucket.fromJson(
+          json['month'] is Map ? Map<String, dynamic>.from(json['month'] as Map) : null,
+        ),
+      );
+}
+
+class CoinBoardSnapshot {
+  const CoinBoardSnapshot({
+    this.rows = const [],
+    this.todayTotal = const CoinBucket(),
+    this.weekTotal = const CoinBucket(),
+    this.monthTotal = const CoinBucket(),
+    this.eventTotal = 0,
+  });
+
+  final List<CoinBoardRow> rows;
+  final CoinBucket todayTotal;
+  final CoinBucket weekTotal;
+  final CoinBucket monthTotal;
+  final int eventTotal;
+
+  static CoinBucket _sum(List<CoinBoardRow> rows, CoinBucket Function(CoinBoardRow) pick) {
+    var n = 0;
+    var amt = 0.0;
+    for (final r in rows) {
+      final b = pick(r);
+      n += b.count;
+      amt += b.amount;
+    }
+    return CoinBucket(count: n, amount: amt);
+  }
+
+  factory CoinBoardSnapshot.fromJson(Map<String, dynamic> json) {
+    final rows = (json['rows'] is List ? json['rows'] as List : const [])
+        .whereType<Map>()
+        .map((m) => CoinBoardRow.fromJson(Map<String, dynamic>.from(m)))
+        .toList();
+    final totals = json['totals'] is Map
+        ? Map<String, dynamic>.from(json['totals'] as Map)
+        : const <String, dynamic>{};
+
+    return CoinBoardSnapshot(
+      rows: rows,
+      todayTotal: totals['today'] is Map
+          ? CoinBucket.fromJson(Map<String, dynamic>.from(totals['today'] as Map))
+          : _sum(rows, (r) => r.today),
+      weekTotal: totals['week'] is Map
+          ? CoinBucket.fromJson(Map<String, dynamic>.from(totals['week'] as Map))
+          : _sum(rows, (r) => r.week),
+      monthTotal: totals['month'] is Map
+          ? CoinBucket.fromJson(Map<String, dynamic>.from(totals['month'] as Map))
+          : _sum(rows, (r) => r.month),
+      eventTotal: _asInt(json['eventTotal']),
+    );
+  }
+}

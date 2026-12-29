@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config.dart';
@@ -56,12 +57,16 @@ class IspApi {
   final String baseUrl;
   final Dio _dio;
   final String? Function()? _tokenReader;
-  final void Function()? _onUnauthorized;
+  void Function()? _onUnauthorized;
 
   String? _inMemoryToken;
 
   void setToken(String? token) {
     _inMemoryToken = token;
+  }
+
+  void setUnauthorizedHandler(void Function()? handler) {
+    _onUnauthorized = handler;
   }
 
   Options _authOptions({String? routerId}) {
@@ -87,7 +92,9 @@ class IspApi {
         e.type == DioExceptionType.receiveTimeout) {
       msg = 'Mahina o walang internet connection.';
     }
-    if (code == 401) _onUnauthorized?.call();
+    if (code == 401 && _inMemoryToken != null && _inMemoryToken!.isNotEmpty) {
+      _onUnauthorized?.call();
+    }
     throw IspApiException(msg, statusCode: code);
   }
 
@@ -853,6 +860,124 @@ class IspApi {
       if (body['success'] != true) {
         throw IspApiException((body['error'] ?? 'Hindi ma-save ang trabaho.').toString());
       }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  // ===== PHASE 4: FIELD PAYMENTS, APPROVALS & SALES COIN BOARD =====
+
+  Future<String> recordCustomerPayment({
+    required String username,
+    required double amount,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/customers/${Uri.encodeComponent(username)}/payment',
+        data: {'amount': amount},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-record ang bayad.').toString(),
+        );
+      }
+      final data = body['data'] is Map ? body['data'] as Map : const {};
+      final notes = data['notes'];
+      if (notes is List && notes.isNotEmpty) return notes.join(' · ');
+      return 'Bayad na-record (₱${amount.toStringAsFixed(0)}).';
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<CustomerPaymentRequest>> getCustomerPayments() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/customer-payments',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang payments.').toString(),
+        );
+      }
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => CustomerPaymentRequest.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<Uint8List> fetchPaymentScreenshotBytes(String paymentId) async {
+    try {
+      final res = await _dio.get<List<int>>(
+        '/api/customer-payments/${Uri.encodeComponent(paymentId)}/screenshot',
+        options: _authOptions().copyWith(responseType: ResponseType.bytes),
+      );
+      return Uint8List.fromList(res.data ?? const []);
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> approveCustomerPayment(String paymentId) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/customer-payments/${Uri.encodeComponent(paymentId)}/approve',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-approve ang bayad.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> rejectCustomerPayment({
+    required String paymentId,
+    String note = '',
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/customer-payments/${Uri.encodeComponent(paymentId)}/reject',
+        data: {if (note.trim().isNotEmpty) 'note': note.trim()},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-reject ang bayad.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<CoinBoardSnapshot> getSalesCoinBoard() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/sales/coin-board',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang sales coin board.').toString(),
+        );
+      }
+      return CoinBoardSnapshot.fromJson(
+        Map<String, dynamic>.from(body['data'] as Map),
+      );
     } on DioException catch (e) {
       _handleDioError(e);
     }

@@ -49,6 +49,11 @@ class IspUser {
   bool get canViewTickets => _hasAny(const ['support', 'issues']);
   bool get canViewStaffPay => _hasAny(const ['staffPay']);
 
+  /// Phase 4 billing & sales gates matching STAFF_TABS keys in server.js.
+  bool get canViewPayments => _hasAny(const ['payments', 'customers', 'schedule']);
+  bool get canRecordPayment => _hasAny(const ['payments', 'customers', 'schedule']);
+  bool get canViewSales => _hasAny(const ['coinslot']);
+
   factory IspUser.fromJson(Map<String, dynamic> json) {
     List<String> stringList(dynamic raw) {
       if (raw is! List) return const [];

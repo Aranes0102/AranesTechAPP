@@ -15,6 +15,7 @@ class TaskDetailSheet extends StatelessWidget {
     required this.onPickOnMap,
     this.onLogHarvest,
     this.onMarkJobDone,
+    this.onRecordPayment,
     super.key,
   });
 
@@ -26,6 +27,7 @@ class TaskDetailSheet extends StatelessWidget {
   final VoidCallback onPickOnMap;
   final VoidCallback? onLogHarvest;
   final VoidCallback? onMarkJobDone;
+  final VoidCallback? onRecordPayment;
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +36,10 @@ class TaskDetailSheet extends StatelessWidget {
     final vendo = target.vendo;
     final task = target.task;
     final canHarvest = user.canLogHarvest && vendo != null && vendo.isPercentage;
+    final canPayCash = user.canRecordPayment &&
+        onRecordPayment != null &&
+        (target.kind == MapTargetKind.billing ||
+            (vendo != null && !vendo.isPercentage));
 
     return SafeArea(
       child: SingleChildScrollView(
@@ -205,6 +211,23 @@ class TaskDetailSheet extends StatelessWidget {
                       },
                 icon: const Icon(Icons.monetization_on_outlined),
                 label: Text(isOffline ? 'Log Harvest (Offline)' : 'Log Harvest'),
+              ),
+            ],
+            if (canPayCash) ...[
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: isOffline
+                    ? null
+                    : () {
+                        Navigator.pop(context);
+                        onRecordPayment?.call();
+                      },
+                icon: const Icon(Icons.payments_outlined),
+                label: Text(
+                  isOffline
+                      ? 'Record Payment (Offline)'
+                      : 'Record Payment (Cash)',
+                ),
               ),
             ],
             if (target.isJob && onMarkJobDone != null) ...[
