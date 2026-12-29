@@ -566,4 +566,120 @@ void main() {
     expect(find.textContaining('-₱34 (Short)'), findsOneWidget);
     expect(find.textContaining('System: ₱1534'), findsOneWidget);
   });
+
+  test('groupTargetsByScheduleDate sorts Past Due, Today, This Week, Upcoming',
+      () {
+    const fixedOldLast = HarvestVendo(
+      username: 'fx1',
+      fullName: 'Fixed Monthly',
+      vendoMode: 'fixed',
+      nextHarvest: '',
+      lastHarvestAt: '2026-10-01',
+    );
+    final grouped = groupTargetsByScheduleDate(
+      [
+        const MapTarget(
+          kind: MapTargetKind.trabaho,
+          id: 'p2',
+          title: 'Repair B',
+          dateLabel: '2026-12-27',
+        ),
+        const MapTarget(
+          kind: MapTargetKind.billing,
+          id: 'p1',
+          title: 'Billing A',
+          dateLabel: '2026-12-25',
+        ),
+        const MapTarget(
+          kind: MapTargetKind.trabaho,
+          id: 'td',
+          title: 'Today Job',
+          dateLabel: '2026-12-29',
+        ),
+        const MapTarget(
+          kind: MapTargetKind.billing,
+          id: 'wk',
+          title: 'Week Billing',
+          dateLabel: '2027-01-02',
+        ),
+        const MapTarget(
+          kind: MapTargetKind.billing,
+          id: 'up',
+          title: 'Later Billing',
+          dateLabel: '2027-01-15',
+        ),
+        const MapTarget(
+          kind: MapTargetKind.harvest,
+          id: 'fx1',
+          title: 'Fixed Monthly',
+          dateLabel: '2026-10-01',
+          vendo: fixedOldLast,
+        ),
+      ],
+      todayYmd: '2026-12-29',
+    );
+
+    expect(
+      grouped[ScheduleDateBucket.pastDue]!.map((t) => t.id).toList(),
+      ['p1', 'p2'],
+    );
+    expect(
+      grouped[ScheduleDateBucket.today]!.map((t) => t.id).toList(),
+      ['td'],
+    );
+    expect(
+      grouped[ScheduleDateBucket.thisWeek]!.map((t) => t.id).toList(),
+      ['wk'],
+    );
+    expect(
+      grouped[ScheduleDateBucket.upcoming]!.map((t) => t.id).toSet(),
+      {'up', 'fx1'},
+    );
+  });
+
+  testWidgets('TaskListSheet renders Past Due, Today, This Week headers in order',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskListSheet(
+            todayYmd: '2026-12-29',
+            targets: const [
+              MapTarget(
+                kind: MapTargetKind.trabaho,
+                id: 'wk',
+                title: 'Week Job',
+                dateLabel: '2027-01-02',
+              ),
+              MapTarget(
+                kind: MapTargetKind.billing,
+                id: 'pd',
+                title: 'Old Billing',
+                dateLabel: '2026-12-26',
+              ),
+              MapTarget(
+                kind: MapTargetKind.trabaho,
+                id: 'td',
+                title: 'Today Job',
+                dateLabel: '2026-12-29',
+              ),
+            ],
+            activeFilter: MapFilter.all,
+            onFilterChanged: (_) {},
+            onSelectTarget: (_) {},
+            onNavigateTarget: (_) {},
+            onPinTargetGps: (_) {},
+            canPinGps: true,
+          ),
+        ),
+      ),
+    );
+
+    final pastDueY = tester.getTopLeft(find.text('Past Due (1)')).dy;
+    final todayY = tester.getTopLeft(find.text('Today (1)')).dy;
+    final weekY = tester.getTopLeft(find.text('This Week (1)')).dy;
+    expect(pastDueY, lessThan(todayY));
+    expect(todayY, lessThan(weekY));
+    expect(find.text('3d overdue'), findsOneWidget);
+  });
 }
