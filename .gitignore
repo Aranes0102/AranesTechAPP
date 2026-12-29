@@ -6,6 +6,7 @@ Thumbs.db
 
 # Env & secrets
 .env
+secrets/
 *.jks
 *.keystore
 key.properties

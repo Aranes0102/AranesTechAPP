@@ -1,6 +1,7 @@
 import 'package:aranestech_isp_app/core/api/isp_api.dart';
 import 'package:aranestech_isp_app/core/models/isp_user.dart';
 import 'package:aranestech_isp_app/core/storage/auth_storage.dart';
+import 'package:aranestech_isp_app/core/update/app_update_service.dart';
 import 'package:aranestech_isp_app/features/auth/login_screen.dart';
 import 'package:aranestech_isp_app/features/shell/app_shell.dart';
 import 'package:aranestech_isp_app/features/shell/theme_controller.dart';
@@ -37,6 +38,15 @@ class _FakeIspApi extends IspApi {
   Future<IspUser> me() async => loginUser;
 }
 
+class _FakeAppInfoClient extends AppInfoClient {
+  @override
+  Future<AppVersionInfo> getInstalledVersion() async =>
+      const AppVersionInfo(versionName: '1.0.0', buildNumber: 1);
+
+  @override
+  Future<bool> openUrl(String url) async => true;
+}
+
 void main() {
   testWidgets('LoginScreen shows error on failed login and enters AppShell on success',
       (tester) async {
@@ -51,6 +61,17 @@ void main() {
         overrides: [
           ispApiProvider.overrideWithValue(_FakeIspApi(loginUser: admin, failLogin: true)),
           authStorageProvider.overrideWithValue(AuthStorage(inMemoryOnly: true)),
+          appInfoClientProvider.overrideWithValue(_FakeAppInfoClient()),
+          appUpdateFetcherProvider.overrideWithValue(
+            (_) async => const RemoteReleaseInfo(
+              latestVersion: '1.0.0',
+              latestBuild: 1,
+              minSupportedBuild: 1,
+              apkUrl: '',
+              changelog: '',
+              updatedAt: '',
+            ),
+          ),
         ],
         child: AranesTechApp(
           mapBuilder: (_) => const Scaffold(body: Center(child: Text('Map Stub'))),
@@ -74,6 +95,17 @@ void main() {
         overrides: [
           ispApiProvider.overrideWithValue(_FakeIspApi(loginUser: admin)),
           authStorageProvider.overrideWithValue(AuthStorage(inMemoryOnly: true)),
+          appInfoClientProvider.overrideWithValue(_FakeAppInfoClient()),
+          appUpdateFetcherProvider.overrideWithValue(
+            (_) async => const RemoteReleaseInfo(
+              latestVersion: '1.0.0',
+              latestBuild: 1,
+              minSupportedBuild: 1,
+              apkUrl: '',
+              changelog: '',
+              updatedAt: '',
+            ),
+          ),
         ],
         child: AranesTechApp(
           mapBuilder: (_) => const Scaffold(body: Center(child: Text('Map Stub'))),
@@ -115,6 +147,17 @@ void main() {
       overrides: [
         ispApiProvider.overrideWithValue(fakeApi),
         authStorageProvider.overrideWithValue(storage),
+        appInfoClientProvider.overrideWithValue(_FakeAppInfoClient()),
+        appUpdateFetcherProvider.overrideWithValue(
+          (_) async => const RemoteReleaseInfo(
+            latestVersion: '1.0.0',
+            latestBuild: 1,
+            minSupportedBuild: 1,
+            apkUrl: '',
+            changelog: '',
+            updatedAt: '',
+          ),
+        ),
       ],
     );
     addTearDown(container.dispose);

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f172a">
+  <title>Download AranesTech ISP App</title>
+  <link rel="icon" type="image/png" href="./icons/Icon-192.png">
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --accent: #38bdf8;
+      --success: #22c55e;
+      --warning: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: radial-gradient(circle at top right, rgba(59, 130, 246, 0.16), transparent 42%), var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 560px;
+      margin: 0 auto;
+      padding: 28px 18px 44px;
+    }
+    .hero {
+      text-align: center;
+      margin-bottom: 22px;
+    }
+    .logo {
+      width: 84px;
+      height: 84px;
+      border-radius: 22px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    h1 {
+      margin: 14px 0 4px;
+      font-size: 1.6rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 12px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+    }
+    .card {
+      background: rgba(17, 24, 39, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 14px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    }
+    .card h2 {
+      margin: 0 0 8px;
+      font-size: 1.05rem;
+      font-weight: 700;
+    }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 14px 16px;
+      border-radius: 12px;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.98rem;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    .btn:active { transform: scale(0.99); }
+    .btn-primary {
+      background: var(--primary);
+      color: #ffffff;
+      box-shadow: 0 6px 18px rgba(59, 130, 246, 0.35);
+    }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-secondary:hover { background: #26354d; }
+    .meta {
+      margin-top: 10px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .changelog {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(30, 41, 59, 0.7);
+      border: 1px solid var(--border);
+      font-size: 0.86rem;
+      color: #e2e8f0;
+      white-space: pre-wrap;
+    }
+    .steps {
+      margin: 10px 0 0;
+      padding-left: 20px;
+      font-size: 0.88rem;
+      color: #cbd5e1;
+    }
+    .steps li { margin-bottom: 6px; }
+    .note {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      font-size: 0.82rem;
+    }
+    .footer {
+      text-align: center;
+      margin-top: 18px;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <img class="logo" src="./icons/Icon-192.png" alt="AranesTech Logo">
+      <h1>AranesTech ISP App</h1>
+      <p class="subtitle">Field Harvest, Schedule Map, Routers, JuanFi &amp; Billing</p>
+      <div class="pill" id="versionPill">Checking latest version...</div>
+    </section>
+
+    <section class="card">
+      <h2>Android App (Staff Phones)</h2>
+      <a class="btn btn-primary" id="downloadBtn" href="./aranestech-isp.apk">
+        Download Android APK
+      </a>
+      <p class="meta" id="releaseMeta">Latest release ready for direct install.</p>
+      <div class="changelog hidden" id="changelogBox"></div>
+
+      <ol class="steps">
+        <li>I-tap ang <strong>Download Android APK</strong> at hintayin matapos ang download.</li>
+        <li>Buksan ang APK file. Kapag lumabas ang prompt, piliin ang <strong>Allow from this source</strong> tapos <strong>Install</strong>.</li>
+        <li>Mag-login gamit ang iyong AranesTech account. Kapag nagtanong ng Location permission, piliin ang <strong>Allow all the time</strong> para gumana ang live staff GPS habang nasa field.</li>
+      </ol>
+      <div class="note">
+        <strong>Auto-Update:</strong> May built-in Shorebird OTA updates at in-app update notice. Hindi mo na kailangang i-uninstall ang lumang app kapag nag-update.
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>iPhone / Web Browser (PWA)</h2>
+      <a class="btn btn-secondary" href="./">
+        Open Web / iPhone App
+      </a>
+      <ol class="steps">
+        <li>Buksan ang link na ito sa <strong>Safari</strong> (iPhone) o <strong>Chrome</strong>.</li>
+        <li>Sa iPhone Safari, i-tap ang <strong>Share</strong> icon &rarr; <strong>Add to Home Screen</strong>.</li>
+        <li>I-tap ang <strong>Add</strong> para lumabas ang AranesTech icon sa Home Screen.</li>
+      </ol>
+    </section>
+
+    <p class="footer">AranesTech ISP Management &middot; https://aranestech.com/isp-app/</p>
+  </main>
+
+  <script>
+    (function () {
+      const pill = document.getElementById('versionPill');
+      const btn = document.getElementById('downloadBtn');
+      const meta = document.getElementById('releaseMeta');
+      const logBox = document.getElementById('changelogBox');
+
+      fetch('./app-config.json?t=' + Date.now(), { cache: 'no-store' })
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json();
+        })
+        .then(function (cfg) {
+          const ver = cfg.latestVersion || '1.0.0';
+          const build = cfg.latestBuild || 1;
+          pill.textContent = 'Version ' + ver + ' (build ' + build + ')';
+          if (cfg.apkUrl) {
+            btn.href = cfg.apkUrl;
+          }
+          if (cfg.updatedAt) {
+            const d = new Date(cfg.updatedAt);
+            const dateStr = isNaN(d.getTime()) ? cfg.updatedAt : d.toLocaleString();
+            meta.textContent = 'Updated: ' + dateStr;
+          } else {
+            meta.textContent = 'Ready for direct install on Android.';
+          }
+          if (cfg.changelog && String(cfg.changelog).trim()) {
+            logBox.textContent = 'What\'s new:\n' + String(cfg.changelog).trim();
+            logBox.classList.remove('hidden');
+          }
+        })
+        .catch(function () {
+          pill.textContent = 'Android APK & Web PWA';
+          meta.textContent = 'If the APK download has not been published yet, use the Web / iPhone app below.';
+        });
+    })();
+  </script>
+</body>
+</html>

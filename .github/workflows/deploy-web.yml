@@ -52,6 +52,9 @@ jobs:
             if [ -f /opt/aranestech/public/isp-app/aranestech-isp.apk ]; then
               cp /opt/aranestech/public/isp-app/aranestech-isp.apk /opt/aranestech/public/isp-app-new/aranestech-isp.apk
             fi
+            if [ -f /opt/aranestech/public/isp-app/app-config.json ]; then
+              cp /opt/aranestech/public/isp-app/app-config.json /opt/aranestech/public/isp-app-new/app-config.json
+            fi
             rm -rf /opt/aranestech/public/isp-app
             mv /opt/aranestech/public/isp-app-new /opt/aranestech/public/isp-app
             rm -f /tmp/isp-app-web.tar.gz

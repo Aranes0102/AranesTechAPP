@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/update/app_update_service.dart';
 import '../auth/auth_controller.dart';
 import '../clients/clients_screen.dart';
 import '../juanfi/juanfi_screen.dart';
@@ -42,9 +44,106 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   int _selectedIndex = 0;
+  bool _updateDialogOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb) {
+      Future.microtask(() {
+        if (mounted) {
+          ref.read(appUpdateProvider.notifier).check();
+        }
+      });
+    }
+  }
+
+  Future<void> _showUpdateDialog(AppUpdateState updateState) async {
+    final remote = updateState.remote;
+    if (remote == null || _updateDialogOpen || !mounted) return;
+    _updateDialogOpen = true;
+    final forced = updateState.requiresForceUpdate;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: !forced,
+        builder: (ctx) => PopScope(
+          canPop: !forced,
+          child: AlertDialog(
+            title: Text(forced ? 'Update Required' : 'Update Available'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'AranesTech ISP v${remote.latestVersion} (build ${remote.latestBuild}) is available.',
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Installed: ${updateState.installed.displayLabel}',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  if (remote.changelog.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      "What's new",
+                      style: Theme.of(ctx).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(remote.changelog),
+                  ],
+                  if (forced) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'Please install the latest APK to continue using the app.',
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(ctx).colorScheme.error,
+                          ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              if (!forced)
+                TextButton(
+                  onPressed: () {
+                    ref.read(appUpdateProvider.notifier).dismiss();
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Later'),
+                ),
+              FilledButton.icon(
+                onPressed: () async {
+                  await ref.read(appUpdateProvider.notifier).openDownload();
+                  if (!forced && ctx.mounted) {
+                    Navigator.of(ctx).pop();
+                  }
+                },
+                icon: const Icon(Icons.download_rounded),
+                label: const Text('Download APK'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      _updateDialogOpen = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AppUpdateState>(appUpdateProvider, (prev, next) {
+      if (next.shouldShowDialog &&
+          (prev == null ||
+              !prev.shouldShowDialog ||
+              prev.checkTick != next.checkTick)) {
+        _showUpdateDialog(next);
+      }
+    });
+
     final user = ref.watch(currentUserProvider);
     final tabs = <_ShellTab>[
       if (user?.canViewMap ?? false)

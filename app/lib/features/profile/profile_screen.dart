@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/update/app_update_service.dart';
 import '../auth/auth_controller.dart';
 import '../map/map_controller.dart';
 import '../ops/payments_controller.dart';
@@ -11,13 +12,55 @@ import '../ops/tickets_screen.dart';
 import '../routers/routers_controller.dart';
 import '../shell/theme_controller.dart';
 
-class ProfileScreen extends ConsumerWidget {
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(appUpdateProvider.notifier).loadInstalledVersion();
+      }
+    });
+  }
+
+  Future<void> _checkForUpdates() async {
+    final result =
+        await ref.read(appUpdateProvider.notifier).check(forcePrompt: true);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    if (result.error != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(result.error!)),
+      );
+    } else if (result.hasUpdate && result.remote != null) {
+      final r = result.remote!;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Update available: v${r.latestVersion} (build ${r.latestBuild})',
+          ),
+        ),
+      );
+    } else {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('You are on the latest version')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final user = ref.watch(currentUserProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final updateState = ref.watch(appUpdateProvider);
     final isDark = themeMode == ThemeMode.dark;
     final cs = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -275,15 +318,90 @@ class ProfileScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           Card(
-            child: ListTile(
-              leading: const Icon(Icons.cloud_done_outlined),
-              title: const Text('Server'),
-              subtitle: const Text('https://aranestech.com · Phases 1–4'),
-              trailing: Text(
-                'v1.0.0',
-                style: textTheme.labelMedium?.copyWith(
-                  color: cs.onSurfaceVariant,
-                ),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        updateState.hasUpdate
+                            ? Icons.system_update_alt_outlined
+                            : Icons.cloud_done_outlined,
+                        color: updateState.hasUpdate
+                            ? cs.primary
+                            : cs.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'App Version & Updates',
+                              style: textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Version ${updateState.installed.displayLabel}',
+                              style: textTheme.bodySmall?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                            Text(
+                              'https://aranestech.com',
+                              style: textTheme.bodySmall?.copyWith(
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (updateState.hasUpdate && updateState.remote != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Update available: v${updateState.remote!.latestVersion} (build ${updateState.remote!.latestBuild})',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: cs.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed:
+                            updateState.checking ? null : _checkForUpdates,
+                        icon: updateState.checking
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh, size: 18),
+                        label: const Text('Check for updates'),
+                      ),
+                      if (updateState.hasUpdate)
+                        FilledButton.icon(
+                          onPressed: () => ref
+                              .read(appUpdateProvider.notifier)
+                              .openDownload(),
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text('Download APK'),
+                        ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),

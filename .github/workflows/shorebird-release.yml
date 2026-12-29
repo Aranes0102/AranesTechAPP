@@ -1,0 +1,167 @@
+name: Shorebird Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+        type: string
+      build_number:
+        description: 'Build number / versionCode (integer, always increment)'
+        required: true
+        default: '1'
+        type: string
+      min_build:
+        description: 'Minimum supported build (set higher to force update)'
+        required: false
+        default: '1'
+        type: string
+      changelog:
+        description: 'Short changelog shown in the app and download page'
+        required: false
+        default: 'Production release'
+        type: string
+
+jobs:
+  release-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate secrets and Shorebird config
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          if [ -z "$SHOREBIRD_TOKEN" ]; then
+            echo "::error::SHOREBIRD_TOKEN secret is missing."
+            exit 1
+          fi
+          if [ -z "$DROPLET_SSH_KEY" ]; then
+            echo "::error::DROPLET_SSH_KEY secret is missing."
+            exit 1
+          fi
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing."
+            exit 1
+          fi
+          if [ -z "$ANDROID_KEY_PROPERTIES" ]; then
+            echo "::error::ANDROID_KEY_PROPERTIES secret is missing."
+            exit 1
+          fi
+          if [ ! -f app/shorebird.yaml ] || grep -q "REPLACE_WITH_SHOREBIRD_APP_ID" app/shorebird.yaml; then
+            echo "::error::app/shorebird.yaml is missing a valid Shorebird app_id."
+            exit 1
+          fi
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Shorebird
+        uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+
+      - name: Write Android signing config
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > app/android/app/aranestech-isp-release.jks
+          printf '%s\n' "$ANDROID_KEY_PROPERTIES" | tr -d '\r' | sed 's|^storeFile=.*|storeFile=aranestech-isp-release.jks|' > app/android/key.properties
+          chmod +x app/android/gradlew
+
+      - name: Bump app version in pubspec.yaml
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          VER="$(printf '%s' "$VERSION_NAME" | xargs)"
+          BLD="$(printf '%s' "$BUILD_NUMBER" | xargs)"
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version_name must look like 1.0.0"
+            exit 1
+          fi
+          if ! [[ "$BLD" =~ ^[0-9]+$ ]]; then
+            echo "::error::build_number must be an integer"
+            exit 1
+          fi
+          sed -i -E "s|^version: .*|version: ${VER}+${BLD}|" app/pubspec.yaml
+          grep '^version:' app/pubspec.yaml
+
+      - name: Build Shorebird Android Release APK
+        working-directory: app
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+        run: |
+          shorebird flutter precache
+          FLUTTER_SDK="$(shorebird flutter path | tail -n 1 | tr -d '\r')"
+          {
+            echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+            echo "flutter.sdk=$FLUTTER_SDK"
+          } > android/local.properties
+          shorebird release android \
+            --artifact apk \
+            --dart-define=API_BASE_URL=https://aranestech.com
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aranestech-isp-release-${{ inputs.version_name }}+${{ inputs.build_number }}
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+
+      - name: Publish APK and app-config.json to Droplet
+        env:
+          DROPLET_SSH_KEY: ${{ secrets.DROPLET_SSH_KEY }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          MIN_BUILD: ${{ inputs.min_build }}
+          CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os
+
+          ver = os.environ["VERSION_NAME"].strip()
+          build = int(os.environ["BUILD_NUMBER"].strip())
+          min_raw = os.environ.get("MIN_BUILD", "1").strip()
+          min_build = int(min_raw) if min_raw.isdigit() else 1
+          changelog = os.environ.get("CHANGELOG", "").strip()
+
+          payload = {
+              "latestVersion": ver,
+              "latestBuild": build,
+              "minSupportedBuild": min_build,
+              "apkUrl": "https://aranestech.com/isp-app/aranestech-isp.apk",
+              "changelog": changelog,
+              "updatedAt": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+          }
+          with open("/tmp/app-config.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2)
+              f.write("\n")
+          PY
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DROPLET_SSH_KEY" | tr -d '\r' > ~/.ssh/id_droplet
+          chmod 600 ~/.ssh/id_droplet
+          scp -i ~/.ssh/id_droplet -o StrictHostKeyChecking=no \
+            app/build/app/outputs/flutter-apk/app-release.apk \
+            root@178.128.115.190:/tmp/aranestech-isp.apk.new
+          scp -i ~/.ssh/id_droplet -o StrictHostKeyChecking=no \
+            /tmp/app-config.json \
+            root@178.128.115.190:/tmp/app-config.json.new
+          ssh -i ~/.ssh/id_droplet -o StrictHostKeyChecking=no root@178.128.115.190 '
+            set -euo pipefail
+            mkdir -p /opt/aranestech/public/isp-app
+            mv /tmp/aranestech-isp.apk.new /opt/aranestech/public/isp-app/aranestech-isp.apk
+            mv /tmp/app-config.json.new /opt/aranestech/public/isp-app/app-config.json
+            chmod 644 /opt/aranestech/public/isp-app/aranestech-isp.apk /opt/aranestech/public/isp-app/app-config.json
+            echo "Published release to https://aranestech.com/isp-app/download.html"
+          '
