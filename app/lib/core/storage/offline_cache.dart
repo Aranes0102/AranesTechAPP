@@ -64,12 +64,16 @@ class CachedMapSnapshot {
     this.vendos = const [],
     this.tasks = const [],
     this.netmapNodes = const [],
+    this.netmapLinks = const {},
+    this.netmapRoles = const {},
     this.savedAtIso = '',
   });
 
   final List<HarvestVendo> vendos;
   final List<ScheduleTask> tasks;
   final List<NetMapNode> netmapNodes;
+  final Map<String, String> netmapLinks;
+  final Map<String, String> netmapRoles;
   final String savedAtIso;
 
   bool get hasAny => vendos.isNotEmpty || tasks.isNotEmpty || netmapNodes.isNotEmpty;
@@ -87,12 +91,16 @@ class OfflineCache {
     required List<HarvestVendo> vendos,
     required List<ScheduleTask> tasks,
     required List<NetMapNode> netmapNodes,
+    Map<String, String> netmapLinks = const {},
+    Map<String, String> netmapRoles = const {},
   }) async {
     final payload = {
       'savedAt': DateTime.now().toUtc().toIso8601String(),
       'vendos': vendos.map((v) => v.toJson()).toList(),
       'tasks': tasks.map((t) => t.toJson()).toList(),
       'netmapNodes': netmapNodes.map((n) => n.toJson()).toList(),
+      'netmapLinks': netmapLinks,
+      'netmapRoles': netmapRoles,
     };
     await _store.write(_key(username), jsonEncode(payload));
   }
@@ -114,10 +122,26 @@ class OfflineCache {
           .whereType<Map>()
           .map((m) => NetMapNode.fromJson(Map<String, dynamic>.from(m)))
           .toList();
+      final links = <String, String>{};
+      final rawLinks = map['netmapLinks'];
+      if (rawLinks is Map) {
+        rawLinks.forEach((k, v) {
+          if (v != null) links[k.toString()] = v.toString();
+        });
+      }
+      final roles = <String, String>{};
+      final rawRoles = map['netmapRoles'];
+      if (rawRoles is Map) {
+        rawRoles.forEach((k, v) {
+          if (v != null) roles[k.toString()] = v.toString();
+        });
+      }
       return CachedMapSnapshot(
         vendos: vendos,
         tasks: tasks,
         netmapNodes: nodes,
+        netmapLinks: links,
+        netmapRoles: roles,
         savedAtIso: (map['savedAt'] ?? '').toString(),
       );
     } catch (_) {

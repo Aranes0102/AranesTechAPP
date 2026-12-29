@@ -77,6 +77,7 @@ class HarvestVendo {
     required this.fullName,
     this.routerId = '',
     this.routerLabel = '',
+    this.linkRef = '',
     this.vendoName = '',
     this.vendoIp = '',
     this.vendoMode = 'percentage',
@@ -95,6 +96,7 @@ class HarvestVendo {
   final String fullName;
   final String routerId;
   final String routerLabel;
+  final String linkRef;
   final String vendoName;
   final String vendoIp;
   final String vendoMode;
@@ -125,6 +127,7 @@ class HarvestVendo {
         fullName: fullName,
         routerId: routerId,
         routerLabel: routerLabel,
+        linkRef: linkRef,
         vendoName: vendoName,
         vendoIp: vendoIp,
         vendoMode: vendoMode,
@@ -144,6 +147,7 @@ class HarvestVendo {
         fullName: (json['fullName'] ?? '').toString(),
         routerId: (json['routerId'] ?? '').toString(),
         routerLabel: (json['routerLabel'] ?? '').toString(),
+        linkRef: (json['linkRef'] ?? '').toString(),
         vendoName: (json['vendoName'] ?? '').toString(),
         vendoIp: (json['vendoIp'] ?? '').toString(),
         vendoMode: (json['vendoMode'] ?? 'percentage').toString(),
@@ -163,6 +167,7 @@ class HarvestVendo {
         'fullName': fullName,
         'routerId': routerId,
         'routerLabel': routerLabel,
+        'linkRef': linkRef,
         'vendoName': vendoName,
         'vendoIp': vendoIp,
         'vendoMode': vendoMode,
@@ -330,6 +335,11 @@ class NetMapNode {
     required this.lng,
     this.routerId = '',
     this.ipBlock = '',
+    this.hasVendo = false,
+    this.vendoDeviceId = '',
+    this.pppoeName = '',
+    this.switchKind = '',
+    this.note = '',
   });
 
   final String id;
@@ -339,6 +349,11 @@ class NetMapNode {
   final double lng;
   final String routerId;
   final String ipBlock;
+  final bool hasVendo;
+  final String vendoDeviceId;
+  final String pppoeName;
+  final String switchKind;
+  final String note;
 
   LatLng toLatLng() => LatLng(lat, lng);
 
@@ -354,6 +369,11 @@ class NetMapNode {
             : double.tryParse('${json['lng'] ?? 0}') ?? 0,
         routerId: (json['routerId'] ?? '').toString(),
         ipBlock: (json['ipBlock'] ?? '').toString(),
+        hasVendo: json['hasVendo'] == true,
+        vendoDeviceId: (json['vendoDeviceId'] ?? '').toString(),
+        pppoeName: (json['pppoeName'] ?? '').toString(),
+        switchKind: (json['switchKind'] ?? '').toString(),
+        note: (json['note'] ?? '').toString(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -364,7 +384,346 @@ class NetMapNode {
         'lng': lng,
         'routerId': routerId,
         'ipBlock': ipBlock,
+        'hasVendo': hasVendo,
+        'vendoDeviceId': vendoDeviceId,
+        'pppoeName': pppoeName,
+        'switchKind': switchKind,
+        'note': note,
       };
+}
+
+class NetMapOfflineDevice {
+  const NetMapOfflineDevice({
+    required this.id,
+    this.name = '',
+    this.ip = '',
+    this.minutes = 0,
+    this.routerId = '',
+    this.routerLabel = '',
+    this.isPending = false,
+  });
+
+  final String id;
+  final String name;
+  final String ip;
+  final int minutes;
+  final String routerId;
+  final String routerLabel;
+  final bool isPending;
+
+  factory NetMapOfflineDevice.fromJson(
+    Map<String, dynamic> json, {
+    bool isPending = false,
+  }) =>
+      NetMapOfflineDevice(
+        id: (json['id'] ?? '').toString(),
+        name: (json['name'] ?? '').toString(),
+        ip: (json['ip'] ?? '').toString(),
+        minutes: (json['minutes'] is num)
+            ? (json['minutes'] as num).toInt()
+            : int.tryParse('${json['minutes'] ?? 0}') ?? 0,
+        routerId: (json['routerId'] ?? '').toString(),
+        routerLabel: (json['routerLabel'] ?? '').toString(),
+        isPending: isPending,
+      );
+}
+
+class NetMapData {
+  const NetMapData({
+    this.nodes = const [],
+    this.links = const {},
+    this.roles = const {},
+  });
+
+  final List<NetMapNode> nodes;
+  final Map<String, String> links;
+  final Map<String, String> roles;
+}
+
+class NetMapPin {
+  const NetMapPin({
+    required this.key,
+    required this.name,
+    required this.kind,
+    required this.point,
+    this.role = '',
+    this.routerId = '',
+    this.vendoDeviceId = '',
+    this.switchKind = '',
+    this.note = '',
+    this.offline = false,
+    this.warning = false,
+    this.offlineMinutes = 0,
+    this.node,
+    this.vendo,
+  });
+
+  final String key;
+  final String name;
+  final String kind;
+  final String role;
+  final LatLng point;
+  final String routerId;
+  final String vendoDeviceId;
+  final String switchKind;
+  final String note;
+  final bool offline;
+  final bool warning;
+  final int offlineMinutes;
+  final NetMapNode? node;
+  final HarvestVendo? vendo;
+
+  String get kindLabel {
+    switch (kind) {
+      case 'main':
+        return 'Main';
+      case 'sub':
+        return switchKind.isNotEmpty ? 'Sub Main ($switchKind slot)' : 'Sub Main';
+      case 'pppoe':
+        return 'PPPoE';
+      default:
+        return role == 'main'
+            ? 'Piso WiFi (Main)'
+            : (role == 'sub' ? 'Piso WiFi (Sub)' : 'Piso WiFi');
+    }
+  }
+}
+
+class NetMapConnection {
+  const NetMapConnection({
+    required this.childKey,
+    required this.parentKey,
+    required this.from,
+    required this.to,
+    required this.broken,
+    required this.warning,
+    required this.parentName,
+    required this.childName,
+  });
+
+  final String childKey;
+  final String parentKey;
+  final LatLng from;
+  final LatLng to;
+  final bool broken;
+  final bool warning;
+  final String parentName;
+  final String childName;
+}
+
+class NetMapDownstream {
+  const NetMapDownstream({
+    required this.pin,
+    required this.origin,
+  });
+
+  final NetMapPin pin;
+  final NetMapPin origin;
+}
+
+class NetMapBreakReport {
+  const NetMapBreakReport({
+    this.pins = const {},
+    this.links = const {},
+    this.connections = const [],
+    this.origins = const [],
+    this.downstream = const [],
+    this.warnings = const [],
+  });
+
+  final Map<String, NetMapPin> pins;
+  final Map<String, String> links;
+  final List<NetMapConnection> connections;
+  final List<NetMapPin> origins;
+  final List<NetMapDownstream> downstream;
+  final List<NetMapPin> warnings;
+
+  bool isOrigin(String key) => origins.any((o) => o.key == key);
+
+  NetMapPin? parentOf(String key) {
+    final parentKey = links[key];
+    if (parentKey == null || parentKey.isEmpty) return null;
+    return pins[parentKey];
+  }
+
+  List<NetMapPin> childrenOf(String key) {
+    final out = <NetMapPin>[];
+    for (final entry in links.entries) {
+      if (entry.value == key) {
+        final child = pins[entry.key];
+        if (child != null) out.add(child);
+      }
+    }
+    return out;
+  }
+
+  NetMapPin? pinForVendo(HarvestVendo vendo) {
+    final direct = pins['c:${vendo.username}'];
+    if (direct != null) return direct;
+    final ref = vendo.linkRef.trim();
+    if (ref.isEmpty) return null;
+    for (final p in pins.values) {
+      if (p.node != null && p.vendoDeviceId == ref) return p;
+    }
+    return null;
+  }
+
+  /// Walks `links` upward up to 50 hops (cycle-safe) and returns the highest
+  /// offline ancestor, or `null` if no ancestor is offline.
+  NetMapPin? rootOfflineAncestor(String key) {
+    final visited = <String>{key};
+    var current = links[key] ?? '';
+    var hops = 0;
+    NetMapPin? highestOffline;
+    while (current.isNotEmpty && hops++ < 50) {
+      if (!visited.add(current)) break;
+      final anc = pins[current];
+      if (anc != null && anc.offline) {
+        highestOffline = anc;
+      }
+      current = links[current] ?? '';
+    }
+    return highestOffline;
+  }
+}
+
+NetMapBreakReport buildNetMapTopology({
+  required List<NetMapNode> nodes,
+  required Map<String, String> links,
+  required Map<String, String> roles,
+  required List<HarvestVendo> vendos,
+  required List<ScheduleTask> tasks,
+  List<NetMapOfflineDevice> offlineDevices = const [],
+  List<NetMapOfflineDevice> pendingDevices = const [],
+}) {
+  final offById = <String, NetMapOfflineDevice>{};
+  for (final d in offlineDevices) {
+    if (d.id.isNotEmpty) offById[d.id] = d;
+  }
+  final pendById = <String, NetMapOfflineDevice>{};
+  for (final d in pendingDevices) {
+    if (d.id.isNotEmpty) pendById[d.id] = d;
+  }
+
+  final pins = <String, NetMapPin>{};
+
+  for (final n in nodes) {
+    if (n.type == 'piso' || (n.lat == 0 && n.lng == 0)) continue;
+    final key = 'n:${n.id}';
+    final kind = n.type == 'vendo' ? 'piso' : n.type;
+    final devId = n.vendoDeviceId.trim();
+    final offRec = devId.isNotEmpty ? offById[devId] : null;
+    final pendRec = (offRec == null && devId.isNotEmpty) ? pendById[devId] : null;
+    pins[key] = NetMapPin(
+      key: key,
+      name: n.name.isNotEmpty ? n.name : n.id,
+      kind: kind,
+      role: kind == 'piso' ? (roles[key] ?? '') : n.type,
+      point: n.toLatLng(),
+      routerId: n.routerId,
+      vendoDeviceId: devId,
+      switchKind: n.switchKind,
+      note: n.note,
+      offline: offRec != null,
+      warning: pendRec != null,
+      offlineMinutes: offRec?.minutes ?? pendRec?.minutes ?? 0,
+      node: n,
+    );
+  }
+
+  for (final v in vendos) {
+    final c = v.coord;
+    if (c == null) continue;
+    final key = 'c:${v.username}';
+    final devId = v.linkRef.trim();
+    final offRec = devId.isNotEmpty ? offById[devId] : null;
+    final pendRec = (offRec == null && devId.isNotEmpty) ? pendById[devId] : null;
+    pins[key] = NetMapPin(
+      key: key,
+      name: v.displayName,
+      kind: 'piso',
+      role: roles[key] ?? '',
+      point: c.toLatLng(),
+      routerId: v.routerId,
+      vendoDeviceId: devId,
+      offline: offRec != null,
+      warning: pendRec != null,
+      offlineMinutes: offRec?.minutes ?? pendRec?.minutes ?? 0,
+      vendo: v,
+    );
+  }
+
+  for (final t in tasks) {
+    if (t.isHarvest || t.isJob) continue;
+    final c = t.coord;
+    if (c == null) continue;
+    final key = 'c:${t.username}';
+    if (pins.containsKey(key)) continue;
+    pins[key] = NetMapPin(
+      key: key,
+      name: t.fullName.isNotEmpty ? t.fullName : t.username,
+      kind: t.customerType == 'vendo' ? 'piso' : 'pppoe',
+      role: roles[key] ?? '',
+      point: c.toLatLng(),
+    );
+  }
+
+  final connections = <NetMapConnection>[];
+  links.forEach((childKey, parentKey) {
+    final child = pins[childKey];
+    final parent = pins[parentKey];
+    if (child == null || parent == null) return;
+    final broken = child.offline || parent.offline;
+    final warning = !broken && (child.warning || parent.warning);
+    connections.add(
+      NetMapConnection(
+        childKey: childKey,
+        parentKey: parentKey,
+        from: parent.point,
+        to: child.point,
+        broken: broken,
+        warning: warning,
+        parentName: parent.name,
+        childName: child.name,
+      ),
+    );
+  });
+
+  final preliminary = NetMapBreakReport(
+    pins: pins,
+    links: links,
+    connections: connections,
+  );
+
+  final origins = <NetMapPin>[];
+  final downstream = <NetMapDownstream>[];
+  final warnings = <NetMapPin>[];
+
+  for (final p in pins.values) {
+    if (p.offline) {
+      final root = preliminary.rootOfflineAncestor(p.key);
+      if (root == null) {
+        origins.add(p);
+      } else {
+        downstream.add(NetMapDownstream(pin: p, origin: root));
+      }
+    } else if (p.warning) {
+      warnings.add(p);
+    }
+  }
+
+  origins.sort((a, b) => b.offlineMinutes.compareTo(a.offlineMinutes));
+  downstream.sort((a, b) => a.origin.name.compareTo(b.origin.name));
+  warnings.sort((a, b) => b.offlineMinutes.compareTo(a.offlineMinutes));
+
+  return NetMapBreakReport(
+    pins: pins,
+    links: links,
+    connections: connections,
+    origins: origins,
+    downstream: downstream,
+    warnings: warnings,
+  );
 }
 
 class StaffGpsPing {

@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/config.dart';
 import '../../core/models/map_models.dart';
+import '../../core/platform/external_nav.dart';
 import '../auth/auth_controller.dart';
 import 'map_controller.dart';
 import 'map_state.dart';
@@ -56,10 +57,40 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
     final targets = state.filteredTargets();
     final pinnedTargets = targets.where((t) => t.hasCoord).toList();
+    final topology = state.netmapTopology;
+    final coveredVendoDeviceIds = <String>{
+      for (final t in pinnedTargets)
+        if (t.vendo != null && t.vendo!.linkRef.trim().isNotEmpty)
+          t.vendo!.linkRef.trim(),
+    };
+    final netmapDisplayPins = state.showNetmapLayer
+        ? topology.pins.values
+            .where(
+              (p) =>
+                  p.node != null &&
+                  (p.vendoDeviceId.isEmpty ||
+                      !coveredVendoDeviceIds.contains(p.vendoDeviceId)),
+            )
+            .toList()
+        : const <NetMapPin>[];
     final followed = state.followedStaff;
     final staffMarkers = user.isAdmin ? state.staffPings : const <StaffGpsPing>[];
 
     final polylines = <Polyline>[
+      if (state.showNetmapLayer)
+        for (final conn in topology.connections)
+          Polyline(
+            points: [conn.from, conn.to],
+            strokeWidth: conn.broken ? 3.5 : (conn.warning ? 3.0 : 2.5),
+            pattern: conn.broken
+                ? StrokePattern.dashed(segments: const [8, 6])
+                : const StrokePattern.solid(),
+            color: conn.broken
+                ? Colors.red.shade600
+                : (conn.warning
+                    ? Colors.orange.shade700
+                    : const Color(0xFF1E3A8A).withValues(alpha: 0.72)),
+          ),
       if (state.activeNav != null && state.activeNav!.routePoints.length >= 2)
         Polyline(
           points: state.activeNav!.routePoints,
@@ -119,27 +150,31 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                 userAgentPackageName: 'com.aranestech.isp_app',
               ),
               if (polylines.isNotEmpty) PolylineLayer(polylines: polylines),
-              if (state.showNetmapLayer)
+              if (state.showNetmapLayer && topology.connections.isNotEmpty)
                 MarkerLayer(
-                  markers: state.netmapNodes
+                  markers: [
+                    for (final conn in topology.connections)
+                      _buildArrowMarker(conn),
+                  ],
+                ),
+              if (netmapDisplayPins.isNotEmpty)
+                MarkerLayer(
+                  markers: netmapDisplayPins
                       .map(
-                        (n) => Marker(
-                          point: n.toLatLng(),
-                          width: 22,
-                          height: 22,
-                          child: Tooltip(
-                            message: '${n.name} (${n.type})',
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: Colors.indigo.shade600.withValues(alpha: 0.85),
-                                shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 1.5),
-                              ),
-                              child: const Icon(
-                                Icons.hub,
-                                size: 12,
-                                color: Colors.white,
-                              ),
+                        (pin) => Marker(
+                          point: pin.point,
+                          width: 30,
+                          height: 30,
+                          child: GestureDetector(
+                            onTap: () => _openNetMapNodeSheet(
+                              context,
+                              pin,
+                              topology,
+                              ctrl,
+                            ),
+                            child: _NetMapNodePin(
+                              pin: pin,
+                              isFaultOrigin: topology.isOrigin(pin.key),
                             ),
                           ),
                         ),
@@ -149,15 +184,26 @@ class _MapScreenState extends ConsumerState<MapScreen> {
               MarkerLayer(
                 markers: [
                   for (final t in pinnedTargets)
-                    Marker(
-                      point: t.coord!.toLatLng(),
-                      width: 38,
-                      height: 38,
-                      child: GestureDetector(
-                        onTap: () => _openTargetSheet(context, t, user),
-                        child: _TargetPin(target: t),
-                      ),
-                    ),
+                    () {
+                      final nmPin = t.vendo != null
+                          ? topology.pinForVendo(t.vendo!)
+                          : null;
+                      return Marker(
+                        point: t.coord!.toLatLng(),
+                        width: 40,
+                        height: 40,
+                        child: GestureDetector(
+                          onTap: () => _openTargetSheet(context, t, user),
+                          child: _TargetPin(
+                            target: t,
+                            isOffline: nmPin?.offline ?? false,
+                            isWarning: nmPin?.warning ?? false,
+                            isFaultOrigin: nmPin != null &&
+                                topology.isOrigin(nmPin.key),
+                          ),
+                        ),
+                      );
+                    }(),
                   if (state.myPosition != null)
                     Marker(
                       point: state.myPosition!,
@@ -227,16 +273,77 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                       const Spacer(),
                       _HudPill(
                         icon: Icons.hub_outlined,
-                        label: 'NetMap',
-                        color: state.showNetmapLayer
-                            ? Colors.indigo.shade600
-                            : cs.surface,
+                        label: topology.origins.isNotEmpty
+                            ? 'NetMap (${topology.origins.length} off)'
+                            : (topology.warnings.isNotEmpty
+                                ? 'NetMap (${topology.warnings.length} !)'
+                                : 'NetMap'),
+                        color: !state.showNetmapLayer
+                            ? cs.surface
+                            : (topology.origins.isNotEmpty
+                                ? Colors.red.shade700
+                                : (topology.warnings.isNotEmpty
+                                    ? Colors.orange.shade800
+                                    : Colors.indigo.shade600)),
                         foreground: state.showNetmapLayer
                             ? Colors.white
                             : cs.onSurface,
                         onTap: ctrl.toggleNetmapLayer,
                       ),
                     ],
+                  ),
+                if (state.showNetmapLayer &&
+                    (topology.origins.isNotEmpty ||
+                        topology.warnings.isNotEmpty))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Material(
+                      color: topology.origins.isNotEmpty
+                          ? Colors.red.shade700
+                          : Colors.orange.shade800,
+                      borderRadius: BorderRadius.circular(10),
+                      elevation: 2,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () =>
+                            _openOutageSheet(context, topology, ctrl),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                topology.origins.isNotEmpty
+                                    ? Icons.error_outline
+                                    : Icons.warning_amber_rounded,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  topology.origins.isNotEmpty
+                                      ? 'Putol mula sa: ${topology.origins.map((o) => o.name).take(2).join(', ')}'
+                                          '${topology.origins.length > 2 ? ' +${topology.origins.length - 2}' : ''}'
+                                          '${topology.downstream.isNotEmpty ? ' (+${topology.downstream.length} apektado)' : ''}'
+                                      : 'Hindi ma-ping (<30m): ${topology.warnings.length} vendo',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.chevron_right,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 if (state.offlineMode)
                   Padding(
@@ -367,36 +474,55 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (sheetCtx) => TaskDetailSheet(
-        target: target,
-        user: user,
-        isOffline: st.offlineMode,
-        onNavigate: () async {
-          await ctrl.startNavigation(target);
-          if (target.hasCoord) {
-            _mapCtrl.move(target.coord!.toLatLng(), 14.5);
-          }
-        },
-        onPinCurrentGps: () async {
-          final messenger = ScaffoldMessenger.of(this.context);
-          final err = await ctrl.pinTargetWithCurrentGps(target);
-          if (!mounted) return;
-          messenger.showSnackBar(
-            SnackBar(content: Text(err ?? 'Updated GPS for ${target.title}!')),
-          );
-        },
-        onPickOnMap: () => ctrl.beginPickOnMap(target),
-        onLogHarvest: target.vendo == null
-            ? null
-            : () => _openHarvestSheet(context, target.vendo!),
-        onMarkJobDone: !target.isJob
-            ? null
-            : () => _confirmMarkJobDone(target),
-        onRecordPayment: (target.kind == MapTargetKind.billing ||
-                (target.vendo != null && !target.vendo!.isPercentage))
-            ? () => _openRecordPaymentDialog(target)
-            : null,
-      ),
+      builder: (sheetCtx) {
+        final topology = st.netmapTopology;
+        final nmPin = target.vendo != null
+            ? topology.pinForVendo(target.vendo!)
+            : topology.pins['c:${target.id}'];
+        final nmParent = nmPin != null ? topology.parentOf(nmPin.key) : null;
+        final nmChildren =
+            nmPin != null ? topology.childrenOf(nmPin.key) : const <NetMapPin>[];
+        final faultOrigin = (nmPin != null && nmPin.offline)
+            ? topology.rootOfflineAncestor(nmPin.key)
+            : null;
+        final isFaultOrigin = nmPin != null && topology.isOrigin(nmPin.key);
+
+        return TaskDetailSheet(
+          target: target,
+          user: user,
+          isOffline: st.offlineMode,
+          netmapPin: nmPin,
+          netmapParent: nmParent,
+          netmapChildren: nmChildren,
+          faultOrigin: faultOrigin,
+          isFaultOrigin: isFaultOrigin,
+          onNavigate: () async {
+            await ctrl.startNavigation(target);
+            if (target.hasCoord) {
+              _mapCtrl.move(target.coord!.toLatLng(), 14.5);
+            }
+          },
+          onPinCurrentGps: () async {
+            final messenger = ScaffoldMessenger.of(this.context);
+            final err = await ctrl.pinTargetWithCurrentGps(target);
+            if (!mounted) return;
+            messenger.showSnackBar(
+              SnackBar(content: Text(err ?? 'Updated GPS for ${target.title}!')),
+            );
+          },
+          onPickOnMap: () => ctrl.beginPickOnMap(target),
+          onLogHarvest: target.vendo == null
+              ? null
+              : () => _openHarvestSheet(context, target.vendo!),
+          onMarkJobDone: !target.isJob
+              ? null
+              : () => _confirmMarkJobDone(target),
+          onRecordPayment: (target.kind == MapTargetKind.billing ||
+                  (target.vendo != null && !target.vendo!.isPercentage))
+              ? () => _openRecordPaymentDialog(target)
+              : null,
+        );
+      },
     );
   }
 
@@ -453,6 +579,331 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     if (!mounted) return;
     messenger.showSnackBar(
       SnackBar(content: Text(err ?? 'Marked as Tapos: ${target.title}')),
+    );
+  }
+
+  Marker _buildArrowMarker(NetMapConnection conn) {
+    final mid = LatLng(
+      (conn.from.latitude + conn.to.latitude) / 2,
+      (conn.from.longitude + conn.to.longitude) / 2,
+    );
+    final dy = conn.to.latitude - conn.from.latitude;
+    final dx = (conn.to.longitude - conn.from.longitude) *
+        math.cos(conn.from.latitude * math.pi / 180);
+    // Icons.play_arrow points right (+X). Screen Y points down, so invert dy.
+    final angle = math.atan2(-dy, dx);
+    final color = conn.broken
+        ? Colors.red.shade700
+        : (conn.warning ? Colors.orange.shade800 : const Color(0xFF1E3A8A));
+    return Marker(
+      point: mid,
+      width: 18,
+      height: 18,
+      child: IgnorePointer(
+        child: Transform.rotate(
+          angle: angle,
+          child: Icon(
+            Icons.play_arrow,
+            size: 16,
+            color: color,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openNetMapNodeSheet(
+    BuildContext context,
+    NetMapPin pin,
+    NetMapBreakReport topology,
+    MapController ctrl,
+  ) {
+    final parent = topology.parentOf(pin.key);
+    final children = topology.childrenOf(pin.key);
+    final origin = pin.offline ? topology.rootOfflineAncestor(pin.key) : null;
+    final isOrigin = topology.isOrigin(pin.key);
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                pin.name,
+                style: Theme.of(ctx)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                pin.kindLabel,
+                style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(height: 10),
+              if (isOrigin)
+                _SheetStatusBanner(
+                  color: Colors.red.shade700,
+                  icon: Icons.error_outline,
+                  text: pin.offlineMinutes > 0
+                      ? 'Pinagmulan ng putol — offline ${pin.offlineMinutes}m'
+                      : 'Pinagmulan ng putol (Offline)',
+                )
+              else if (origin != null)
+                _SheetStatusBanner(
+                  color: Colors.red.shade700,
+                  icon: Icons.link_off,
+                  text: 'Offline — apektado sa ilalim ng ${origin.name}',
+                )
+              else if (pin.warning)
+                _SheetStatusBanner(
+                  color: Colors.orange.shade800,
+                  icon: Icons.warning_amber_rounded,
+                  text: 'Hindi ma-ping (${pin.offlineMinutes}m)',
+                )
+              else
+                _SheetStatusBanner(
+                  color: Colors.green.shade700,
+                  icon: Icons.check_circle_outline,
+                  text: 'Online / Walang putol',
+                ),
+              const Divider(height: 20),
+              if (parent != null)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.arrow_upward,
+                    color: parent.offline ? Colors.red.shade700 : null,
+                  ),
+                  title: const Text('Nakakabit sa'),
+                  subtitle: Text(
+                    '${parent.name}${parent.offline ? ' (OFFLINE)' : ''}',
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _mapCtrl.move(parent.point, 16);
+                  },
+                ),
+              if (children.isNotEmpty)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.arrow_downward),
+                  title: Text('Mga nakakabit dito (${children.length})'),
+                  subtitle: Text(
+                    children.map((c) => c.name).join(', '),
+                  ),
+                ),
+              if (pin.note.isNotEmpty)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.notes),
+                  title: const Text('Note'),
+                  subtitle: Text(pin.note),
+                ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await ctrl.startNavigation(
+                          MapTarget(
+                            kind: MapTargetKind.trabaho,
+                            id: pin.key,
+                            title: pin.name,
+                            subtitle: pin.kindLabel,
+                            coord: GeoCoord(
+                              pin.point.latitude,
+                              pin.point.longitude,
+                            ),
+                          ),
+                        );
+                        _mapCtrl.move(pin.point, 15.5);
+                      },
+                      icon: const Icon(Icons.navigation_rounded),
+                      label: const Text('Navigate'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => openGoogleMapsNavigation(
+                      lat: pin.point.latitude,
+                      lng: pin.point.longitude,
+                      label: pin.name,
+                    ),
+                    icon: const Icon(Icons.map_outlined),
+                    label: const Text('Google Maps'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openOutageSheet(
+    BuildContext context,
+    NetMapBreakReport topology,
+    MapController ctrl,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.55,
+        minChildSize: 0.3,
+        maxChildSize: 0.85,
+        builder: (_, scrollCtrl) => ListView(
+          controller: scrollCtrl,
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              'NetMap Outage Trace',
+              style: Theme.of(ctx)
+                  .textTheme
+                  .titleLarge
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Unahin puntahan ang Pinagmulan ng Putol — ang mga naka-lista sa Apektado ay susunod lang kapag bumalik ito.',
+              style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 12),
+            if (topology.origins.isNotEmpty) ...[
+              Text(
+                'Pinagmulan ng Putol (${topology.origins.length})',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.red.shade700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final o in topology.origins)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: Colors.red.shade700,
+                      child: const Icon(
+                        Icons.error_outline,
+                        color: Colors.white,
+                        size: 18,
+                      ),
+                    ),
+                    title: Text(
+                      o.name,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      '${o.kindLabel}${o.offlineMinutes > 0 ? ' · Offline ${o.offlineMinutes}m' : ' · Offline'}',
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Focus on map',
+                          icon: const Icon(Icons.center_focus_strong),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _mapCtrl.move(o.point, 16);
+                          },
+                        ),
+                        IconButton(
+                          tooltip: 'Navigate',
+                          icon: const Icon(Icons.navigation_rounded),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            await ctrl.startNavigation(
+                              MapTarget(
+                                kind: MapTargetKind.trabaho,
+                                id: o.key,
+                                title: o.name,
+                                subtitle: o.kindLabel,
+                                coord: GeoCoord(
+                                  o.point.latitude,
+                                  o.point.longitude,
+                                ),
+                              ),
+                            );
+                            _mapCtrl.move(o.point, 15.5);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+            if (topology.downstream.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Apektado / Downstream (${topology.downstream.length})',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              for (final d in topology.downstream)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.link_off,
+                    color: Colors.red.shade400,
+                    size: 18,
+                  ),
+                  title: Text(d.pin.name),
+                  subtitle: Text('Sa ilalim ng ${d.origin.name}'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _mapCtrl.move(d.pin.point, 16);
+                  },
+                ),
+            ],
+            if (topology.warnings.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Hindi ma-ping < 30m (${topology.warnings.length})',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.orange.shade800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final w in topology.warnings)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.warning_amber_rounded,
+                    color: Colors.orange.shade800,
+                    size: 18,
+                  ),
+                  title: Text(w.name),
+                  subtitle: Text('${w.kindLabel} · ${w.offlineMinutes}m'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _mapCtrl.move(w.point, 16);
+                  },
+                ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
@@ -646,22 +1097,36 @@ class _HudPill extends StatelessWidget {
 }
 
 class _TargetPin extends StatelessWidget {
-  const _TargetPin({required this.target});
+  const _TargetPin({
+    required this.target,
+    this.isOffline = false,
+    this.isWarning = false,
+    this.isFaultOrigin = false,
+  });
 
   final MapTarget target;
+  final bool isOffline;
+  final bool isWarning;
+  final bool isFaultOrigin;
 
   @override
   Widget build(BuildContext context) {
     final Color bg;
     final IconData icon;
     if (target.vendo != null) {
-      final st = target.vendo!.pinStatus();
-      bg = switch (st) {
-        VendoPinStatus.doneToday => Colors.green.shade700,
-        VendoPinStatus.due => Colors.red.shade700,
-        VendoPinStatus.upcoming => Colors.orange.shade700,
-        VendoPinStatus.scheduled => Colors.blue.shade700,
-      };
+      if (isOffline) {
+        bg = Colors.red.shade700;
+      } else if (isWarning) {
+        bg = Colors.orange.shade800;
+      } else {
+        final st = target.vendo!.pinStatus();
+        bg = switch (st) {
+          VendoPinStatus.doneToday => Colors.green.shade700,
+          VendoPinStatus.due => Colors.red.shade700,
+          VendoPinStatus.upcoming => Colors.orange.shade700,
+          VendoPinStatus.scheduled => Colors.blue.shade700,
+        };
+      }
       icon = Icons.monetization_on;
     } else if (target.kind == MapTargetKind.trabaho) {
       bg = Colors.purple.shade700;
@@ -674,14 +1139,164 @@ class _TargetPin extends StatelessWidget {
       icon = Icons.link_off;
     }
 
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: bg,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: isFaultOrigin
+                  ? Colors.yellowAccent
+                  : (isOffline ? Colors.red.shade200 : Colors.white),
+              width: isFaultOrigin || isOffline ? 3 : 2.5,
+            ),
+            boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black26)],
+          ),
+          child: Icon(icon, size: 17, color: Colors.white),
+        ),
+        if (isFaultOrigin)
+          Positioned(
+            top: -2,
+            right: -2,
+            child: Container(
+              width: 15,
+              height: 15,
+              decoration: BoxDecoration(
+                color: Colors.red.shade900,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.5),
+              ),
+              child: const Center(
+                child: Text(
+                  '!',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w900,
+                    height: 1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _NetMapNodePin extends StatelessWidget {
+  const _NetMapNodePin({required this.pin, required this.isFaultOrigin});
+
+  final NetMapPin pin;
+  final bool isFaultOrigin;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = pin.offline
+        ? Colors.red.shade700
+        : (pin.warning
+            ? Colors.orange.shade800
+            : (pin.kind == 'main'
+                ? const Color(0xFF1E3A8A)
+                : (pin.kind == 'sub'
+                    ? Colors.indigo.shade600
+                    : Colors.teal.shade700)));
+    final icon = switch (pin.kind) {
+      'main' => Icons.hub,
+      'sub' => Icons.device_hub,
+      'pppoe' => Icons.router,
+      _ => Icons.wifi,
+    };
+
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: bg,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: isFaultOrigin ? Colors.yellowAccent : Colors.white,
+              width: isFaultOrigin ? 2.5 : 1.8,
+            ),
+            boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black26)],
+          ),
+          child: Icon(icon, size: 14, color: Colors.white),
+        ),
+        if (isFaultOrigin)
+          Positioned(
+            top: -3,
+            right: -3,
+            child: Container(
+              width: 13,
+              height: 13,
+              decoration: BoxDecoration(
+                color: Colors.red.shade900,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.2),
+              ),
+              child: const Center(
+                child: Text(
+                  '!',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                    height: 1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _SheetStatusBanner extends StatelessWidget {
+  const _SheetStatusBanner({
+    required this.color,
+    required this.icon,
+    required this.text,
+  });
+
+  final Color color;
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: bg,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 2.5),
-        boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black26)],
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
       ),
-      child: Icon(icon, size: 18, color: Colors.white),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: color,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

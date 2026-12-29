@@ -89,9 +89,13 @@ class MapState {
     this.vendos = const [],
     this.tasks = const [],
     this.netmapNodes = const [],
+    this.netmapLinks = const {},
+    this.netmapRoles = const {},
+    this.offlineDevices = const [],
+    this.pendingDevices = const [],
     this.staffPings = const [],
     this.filter = MapFilter.all,
-    this.showNetmapLayer = false,
+    this.showNetmapLayer = true,
     this.gpsSharingEnabled = false,
     this.gpsError,
     this.myPosition,
@@ -110,6 +114,10 @@ class MapState {
   final List<HarvestVendo> vendos;
   final List<ScheduleTask> tasks;
   final List<NetMapNode> netmapNodes;
+  final Map<String, String> netmapLinks;
+  final Map<String, String> netmapRoles;
+  final List<NetMapOfflineDevice> offlineDevices;
+  final List<NetMapOfflineDevice> pendingDevices;
   final List<StaffGpsPing> staffPings;
   final MapFilter filter;
   final bool showNetmapLayer;
@@ -122,6 +130,16 @@ class MapState {
   final ActiveNavigation? activeNav;
   final MapTarget? pickingPinFor;
   final String? followedStaffUsername;
+
+  NetMapBreakReport get netmapTopology => buildNetMapTopology(
+        nodes: netmapNodes,
+        links: netmapLinks,
+        roles: netmapRoles,
+        vendos: vendos,
+        tasks: tasks,
+        offlineDevices: offlineDevices,
+        pendingDevices: pendingDevices,
+      );
 
   List<MapTarget> get allTargets {
     final out = <MapTarget>[];
@@ -208,6 +226,10 @@ class MapState {
     List<HarvestVendo>? vendos,
     List<ScheduleTask>? tasks,
     List<NetMapNode>? netmapNodes,
+    Map<String, String>? netmapLinks,
+    Map<String, String>? netmapRoles,
+    List<NetMapOfflineDevice>? offlineDevices,
+    List<NetMapOfflineDevice>? pendingDevices,
     List<StaffGpsPing>? staffPings,
     MapFilter? filter,
     bool? showNetmapLayer,
@@ -233,6 +255,10 @@ class MapState {
         vendos: vendos ?? this.vendos,
         tasks: tasks ?? this.tasks,
         netmapNodes: netmapNodes ?? this.netmapNodes,
+        netmapLinks: netmapLinks ?? this.netmapLinks,
+        netmapRoles: netmapRoles ?? this.netmapRoles,
+        offlineDevices: offlineDevices ?? this.offlineDevices,
+        pendingDevices: pendingDevices ?? this.pendingDevices,
         staffPings: staffPings ?? this.staffPings,
         filter: filter ?? this.filter,
         showNetmapLayer: showNetmapLayer ?? this.showNetmapLayer,

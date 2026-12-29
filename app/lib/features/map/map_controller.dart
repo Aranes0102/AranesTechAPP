@@ -40,18 +40,30 @@ class MapController extends Notifier<MapState> {
       final results = await Future.wait([
         _api.getHarvest(),
         _api.getSchedule(),
-        _api.getNetmap().catchError((_) => const <NetMapNode>[]),
+        _api.getNetmapData().catchError((_) => const NetMapData()),
+        _api.getOfflineVendos().catchError(
+              (_) => (
+                offline: const <NetMapOfflineDevice>[],
+                pending: const <NetMapOfflineDevice>[],
+              ),
+            ),
       ]);
       final vendos = results[0] as List<HarvestVendo>;
       final tasks = results[1] as List<ScheduleTask>;
-      final nodes = results[2] as List<NetMapNode>;
+      final netmap = results[2] as NetMapData;
+      final offlinePair = results[3] as ({
+        List<NetMapOfflineDevice> offline,
+        List<NetMapOfflineDevice> pending,
+      });
       final nowIso = DateTime.now().toUtc().toIso8601String();
       if (_username.isNotEmpty) {
         unawaited(_cache.saveSnapshot(
           username: _username,
           vendos: vendos,
           tasks: tasks,
-          netmapNodes: nodes,
+          netmapNodes: netmap.nodes,
+          netmapLinks: netmap.links,
+          netmapRoles: netmap.roles,
         ));
       }
       state = state.copyWith(
@@ -60,7 +72,11 @@ class MapController extends Notifier<MapState> {
         lastLoadedAtIso: nowIso,
         vendos: vendos,
         tasks: tasks,
-        netmapNodes: nodes,
+        netmapNodes: netmap.nodes,
+        netmapLinks: netmap.links,
+        netmapRoles: netmap.roles,
+        offlineDevices: offlinePair.offline,
+        pendingDevices: offlinePair.pending,
         clearError: true,
       );
       unawaited(refreshLiveGps());
@@ -83,6 +99,8 @@ class MapController extends Notifier<MapState> {
         vendos: snap.vendos,
         tasks: snap.tasks,
         netmapNodes: snap.netmapNodes,
+        netmapLinks: snap.netmapLinks,
+        netmapRoles: snap.netmapRoles,
         error: 'Offline mode — huling saved data ang nakikita.',
       );
     } else {

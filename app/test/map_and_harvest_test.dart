@@ -51,12 +51,26 @@ class _FakeMapApi extends IspApi {
   }
 
   @override
-  Future<List<NetMapNode>> getNetmap() async {
+  Future<NetMapData> getNetmapData() async {
     if (shouldFail) throw const IspApiException('No internet');
-    return const [
-      NetMapNode(id: 'n1', name: 'Marmol', type: 'piso', lat: 13.396, lng: 123.461),
-    ];
+    return const NetMapData(
+      nodes: [
+        NetMapNode(id: 'n1', name: 'Marmol', type: 'sub', lat: 13.396, lng: 123.461),
+      ],
+      links: {'n:n1': 'c:v1'},
+      roles: {'c:v1': 'main'},
+    );
   }
+
+  @override
+  Future<({List<NetMapOfflineDevice> offline, List<NetMapOfflineDevice> pending})>
+      getOfflineVendos() async => (
+            offline: const <NetMapOfflineDevice>[],
+            pending: const <NetMapOfflineDevice>[],
+          );
+
+  @override
+  Future<List<NetMapNode>> getNetmap() async => (await getNetmapData()).nodes;
 
   @override
   Future<List<StaffGpsPing>> getLiveGps() async => const [
@@ -326,5 +340,136 @@ void main() {
     expect(find.text('Unbind'), findsOneWidget);
     expect(find.text('No GPS (1)'), findsOneWidget);
     expect(find.text('Pin GPS'), findsOneWidget);
+  });
+
+  test('buildNetMapTopology traces connections, fault origin, downstream, warnings, and cycles',
+      () {
+    const albeza = HarvestVendo(
+      username: 'albeza',
+      fullName: 'Albeza',
+      vendoName: 'Albeza Main',
+      linkRef: 'jf_albeza',
+      mapCoord: '13.648,123.480',
+    );
+    const colanza = NetMapNode(
+      id: 'col',
+      name: 'Colanza Switch',
+      type: 'vendo',
+      vendoDeviceId: 'jf_col',
+      lat: 13.649,
+      lng: 123.481,
+    );
+    const marian = NetMapNode(
+      id: 'mar',
+      name: 'Marian Switch',
+      type: 'vendo',
+      vendoDeviceId: 'jf_mar',
+      lat: 13.650,
+      lng: 123.482,
+    );
+    const pendingVendo = NetMapNode(
+      id: 'pend',
+      name: 'Pending Vendo',
+      type: 'vendo',
+      vendoDeviceId: 'jf_pend',
+      lat: 13.651,
+      lng: 123.483,
+    );
+
+    final report = buildNetMapTopology(
+      nodes: const [colanza, marian, pendingVendo],
+      links: const {
+        'n:col': 'c:albeza',
+        'n:mar': 'n:col',
+        'n:pend': 'c:albeza',
+      },
+      roles: const {'c:albeza': 'main'},
+      vendos: const [albeza],
+      tasks: const [],
+      offlineDevices: const [
+        NetMapOfflineDevice(id: 'jf_albeza', minutes: 90),
+        NetMapOfflineDevice(id: 'jf_col', minutes: 88),
+        NetMapOfflineDevice(id: 'jf_mar', minutes: 85),
+      ],
+      pendingDevices: const [
+        NetMapOfflineDevice(id: 'jf_pend', minutes: 12, isPending: true),
+      ],
+    );
+
+    expect(report.connections, hasLength(3));
+    expect(report.connections.every((c) => c.broken), isTrue);
+    expect(report.origins.map((o) => o.key).toList(), ['c:albeza']);
+    expect(report.downstream, hasLength(2));
+    expect(report.downstream.every((d) => d.origin.key == 'c:albeza'), isTrue);
+    expect(report.warnings.map((w) => w.key).toList(), ['n:pend']);
+
+    // Cycle safety check
+    final cyclic = buildNetMapTopology(
+      nodes: const [colanza, marian],
+      links: const {'n:col': 'n:mar', 'n:mar': 'n:col'},
+      roles: const {},
+      vendos: const [],
+      tasks: const [],
+      offlineDevices: const [
+        NetMapOfflineDevice(id: 'jf_col', minutes: 50),
+        NetMapOfflineDevice(id: 'jf_mar', minutes: 40),
+      ],
+    );
+    expect(cyclic.rootOfflineAncestor('n:col'), isNotNull);
+  });
+
+  testWidgets('TaskDetailSheet shows NetMap parent and fault-origin status',
+      (tester) async {
+    final target = MapTarget(
+      kind: MapTargetKind.harvest,
+      id: sampleVendo.username,
+      title: sampleVendo.displayName,
+      coord: sampleVendo.coord,
+      vendo: sampleVendo,
+    );
+    final parentPin = NetMapPin(
+      key: 'c:albeza',
+      name: 'Albeza Main',
+      kind: 'piso',
+      role: 'main',
+      point: sampleVendo.coord!.toLatLng(),
+      offline: true,
+      offlineMinutes: 95,
+    );
+    final selfPin = NetMapPin(
+      key: 'c:v1',
+      name: 'Marmol Vendo',
+      kind: 'piso',
+      point: sampleVendo.coord!.toLatLng(),
+      offline: true,
+      offlineMinutes: 90,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskDetailSheet(
+            target: target,
+            user: staffNoHarvest,
+            isOffline: false,
+            netmapPin: selfPin,
+            netmapParent: parentPin,
+            faultOrigin: parentPin,
+            isFaultOrigin: false,
+            onNavigate: () {},
+            onPinCurrentGps: () {},
+            onPickOnMap: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('NetMap Connection'), findsOneWidget);
+    expect(find.text('Nakakabit sa'), findsOneWidget);
+    expect(find.text('Albeza Main (OFFLINE)'), findsOneWidget);
+    expect(
+      find.text('Offline — apektado sa ilalim ng Albeza Main'),
+      findsOneWidget,
+    );
   });
 }

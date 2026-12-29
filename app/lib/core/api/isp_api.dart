@@ -200,23 +200,91 @@ class IspApi {
     }
   }
 
-  Future<List<NetMapNode>> getNetmap() async {
+  Future<NetMapData> getNetmapData() async {
     try {
       final res = await _dio.get<Map<String, dynamic>>(
         '/api/netmap',
         options: _authOptions(),
       );
       final body = res.data ?? const {};
-      if (body['success'] != true) return const [];
+      if (body['success'] != true) return const NetMapData();
       final data = body['data'];
-      final rawNodes = (data is Map && data['nodes'] is List) ? data['nodes'] as List : const [];
-      return rawNodes
+      if (data is! Map) return const NetMapData();
+      final rawNodes = data['nodes'] is List ? data['nodes'] as List : const [];
+      final nodes = rawNodes
           .whereType<Map>()
           .map((m) => NetMapNode.fromJson(Map<String, dynamic>.from(m)))
           .where((n) => n.lat != 0 || n.lng != 0)
           .toList();
+      final links = <String, String>{};
+      final rawLinks = data['links'];
+      if (rawLinks is Map) {
+        rawLinks.forEach((k, v) {
+          final ks = k.toString().trim();
+          final vs = v?.toString().trim() ?? '';
+          if (ks.isNotEmpty && vs.isNotEmpty) links[ks] = vs;
+        });
+      }
+      final roles = <String, String>{};
+      final rawRoles = data['roles'];
+      if (rawRoles is Map) {
+        rawRoles.forEach((k, v) {
+          final ks = k.toString().trim();
+          final vs = v?.toString().trim() ?? '';
+          if (ks.isNotEmpty && vs.isNotEmpty) roles[ks] = vs;
+        });
+      }
+      return NetMapData(nodes: nodes, links: links, roles: roles);
     } on DioException catch (e) {
       _handleDioError(e);
+    }
+  }
+
+  Future<List<NetMapNode>> getNetmap() async => (await getNetmapData()).nodes;
+
+  Future<({List<NetMapOfflineDevice> offline, List<NetMapOfflineDevice> pending})>
+      getOfflineVendos() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/troubleshoot/offline-list',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        return (
+          offline: const <NetMapOfflineDevice>[],
+          pending: const <NetMapOfflineDevice>[],
+        );
+      }
+      final data = body['data'];
+      if (data is! Map) {
+        return (
+          offline: const <NetMapOfflineDevice>[],
+          pending: const <NetMapOfflineDevice>[],
+        );
+      }
+      final offline = (data['offline'] is List ? data['offline'] as List : const [])
+          .whereType<Map>()
+          .map((m) => NetMapOfflineDevice.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+      final pending = (data['pending'] is List ? data['pending'] as List : const [])
+          .whereType<Map>()
+          .map(
+            (m) => NetMapOfflineDevice.fromJson(
+              Map<String, dynamic>.from(m),
+              isPending: true,
+            ),
+          )
+          .toList();
+      return (offline: offline, pending: pending);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) {
+        _handleDioError(e);
+      }
+      return (
+        offline: const <NetMapOfflineDevice>[],
+        pending: const <NetMapOfflineDevice>[],
+      );
     }
   }
 

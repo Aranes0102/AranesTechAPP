@@ -13,6 +13,11 @@ class TaskDetailSheet extends StatelessWidget {
     required this.onNavigate,
     required this.onPinCurrentGps,
     required this.onPickOnMap,
+    this.netmapPin,
+    this.netmapParent,
+    this.netmapChildren = const [],
+    this.faultOrigin,
+    this.isFaultOrigin = false,
     this.onLogHarvest,
     this.onMarkJobDone,
     this.onRecordPayment,
@@ -22,6 +27,11 @@ class TaskDetailSheet extends StatelessWidget {
   final MapTarget target;
   final IspUser user;
   final bool isOffline;
+  final NetMapPin? netmapPin;
+  final NetMapPin? netmapParent;
+  final List<NetMapPin> netmapChildren;
+  final NetMapPin? faultOrigin;
+  final bool isFaultOrigin;
   final VoidCallback onNavigate;
   final VoidCallback onPinCurrentGps;
   final VoidCallback onPickOnMap;
@@ -174,6 +184,51 @@ class TaskDetailSheet extends StatelessWidget {
                 label: 'GPS',
                 value: target.coord!.toMapCoordString(),
               ),
+            if (netmapPin != null ||
+                netmapParent != null ||
+                netmapChildren.isNotEmpty) ...[
+              const Divider(height: 18),
+              Text(
+                'NetMap Connection',
+                style: tt.labelLarge?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              if (isFaultOrigin)
+                _ConnectionAlert(
+                  color: Colors.red.shade700,
+                  icon: Icons.error_outline,
+                  text: netmapPin != null && netmapPin!.offlineMinutes > 0
+                      ? 'Pinagmulan ng putol — offline ${netmapPin!.offlineMinutes}m'
+                      : 'Pinagmulan ng putol (Offline)',
+                )
+              else if (faultOrigin != null)
+                _ConnectionAlert(
+                  color: Colors.red.shade700,
+                  icon: Icons.link_off,
+                  text:
+                      'Offline — apektado sa ilalim ng ${faultOrigin!.name}',
+                )
+              else if (netmapPin?.warning == true)
+                _ConnectionAlert(
+                  color: Colors.orange.shade800,
+                  icon: Icons.warning_amber_rounded,
+                  text:
+                      'Hindi ma-ping (${netmapPin!.offlineMinutes}m)',
+                ),
+              if (netmapParent != null)
+                _InfoRow(
+                  label: 'Nakakabit sa',
+                  value:
+                      '${netmapParent!.name}${netmapParent!.offline ? ' (OFFLINE)' : ''}',
+                ),
+              if (netmapChildren.isNotEmpty)
+                _InfoRow(
+                  label: 'Mga nakakabit',
+                  value:
+                      '${netmapChildren.length} (${netmapChildren.map((c) => c.name).take(3).join(', ')}'
+                      '${netmapChildren.length > 3 ? '...' : ''})',
+                ),
+            ],
             const SizedBox(height: 16),
             if (target.hasCoord)
               Row(
@@ -312,6 +367,49 @@ class _KindBadge extends StatelessWidget {
           fontSize: 11,
           fontWeight: FontWeight.w700,
           color: Colors.white,
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectionAlert extends StatelessWidget {
+  const _ConnectionAlert({
+    required this.color,
+    required this.icon,
+    required this.text,
+  });
+
+  final Color color;
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
