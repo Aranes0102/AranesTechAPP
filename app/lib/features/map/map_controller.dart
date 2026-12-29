@@ -376,6 +376,18 @@ class MapController extends Notifier<MapState> {
     return saveTargetCoord(target, GeoCoord(ll.latitude, ll.longitude));
   }
 
+  Future<String?> markJobDone(String jobId) async {
+    try {
+      await _api.markJobDone(jobId: jobId, done: true);
+      await loadAll();
+      return null;
+    } on IspApiException catch (e) {
+      return e.message;
+    } catch (_) {
+      return 'Hindi ma-markahan na tapos ang trabaho.';
+    }
+  }
+
   Future<HarvestSubmitResult> submitHarvest({
     required String username,
     required double coins,

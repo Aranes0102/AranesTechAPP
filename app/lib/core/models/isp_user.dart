@@ -45,6 +45,10 @@ class IspUser {
   bool get canViewClients =>
       _hasAny(const ['tables', 'pppBilling', 'pppoeList', 'ipoeList']);
 
+  /// Phase 3 ops gates matching STAFF_TABS keys in aranestech.com server.js.
+  bool get canViewTickets => _hasAny(const ['support', 'issues']);
+  bool get canViewStaffPay => _hasAny(const ['staffPay']);
+
   factory IspUser.fromJson(Map<String, dynamic> json) {
     List<String> stringList(dynamic raw) {
       if (raw is! List) return const [];

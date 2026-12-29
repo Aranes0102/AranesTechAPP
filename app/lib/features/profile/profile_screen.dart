@@ -1,6 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../auth/auth_controller.dart';
+import '../map/map_controller.dart';
+import '../ops/staff_pay_screen.dart';
+import '../ops/tickets_controller.dart';
+import '../ops/tickets_screen.dart';
+import '../routers/routers_controller.dart';
 import '../shell/theme_controller.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -13,6 +18,18 @@ class ProfileScreen extends ConsumerWidget {
     final isDark = themeMode == ThemeMode.dark;
     final cs = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final overdueTasks = ref
+        .watch(mapControllerProvider)
+        .allTargets
+        .where((t) => t.overdue)
+        .length;
+    final openTickets = ref.watch(ticketsControllerProvider).openCount;
+    final offlineRouters = ref
+        .watch(routersControllerProvider)
+        .reachability
+        .values
+        .where((ok) => !ok)
+        .length;
 
     if (user == null) {
       return const Scaffold(body: Center(child: Text('Not signed in')));
@@ -139,6 +156,78 @@ class ProfileScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Operations & Live Alerts',
+                    style: textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _AlertPill(
+                        label: 'Overdue: $overdueTasks',
+                        color: overdueTasks > 0
+                            ? Colors.red.shade700
+                            : Colors.grey.shade600,
+                      ),
+                      if (user.canViewTickets)
+                        _AlertPill(
+                          label: 'Open Tickets: $openTickets',
+                          color: openTickets > 0
+                              ? Colors.orange.shade800
+                              : Colors.grey.shade600,
+                        ),
+                      if (user.canViewRouters)
+                        _AlertPill(
+                          label: 'Offline Routers: $offlineRouters',
+                          color: offlineRouters > 0
+                              ? Colors.red.shade700
+                              : Colors.green.shade700,
+                        ),
+                    ],
+                  ),
+                  if (user.canViewTickets) ...[
+                    const Divider(height: 16),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.support_agent),
+                      title: const Text('Support Tickets'),
+                      subtitle: const Text('View, reply & close customer tickets'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const TicketsScreen(),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (user.canViewStaffPay)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.payments_outlined),
+                      title: const Text('Staff Pay (Sahod Ko)'),
+                      subtitle: const Text('Weekly earnings, jobs & Mark Tapos'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const StaffPayScreen(),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
             child: SwitchListTile(
               title: const Text('Dark Mode'),
               subtitle: Text(isDark ? 'Dark theme enabled' : 'Light theme enabled'),
@@ -152,7 +241,7 @@ class ProfileScreen extends ConsumerWidget {
             child: ListTile(
               leading: const Icon(Icons.cloud_done_outlined),
               title: const Text('Server'),
-              subtitle: const Text('https://aranestech.com · Phase 1'),
+              subtitle: const Text('https://aranestech.com · Phases 1–3'),
               trailing: Text(
                 'v1.0.0',
                 style: textTheme.labelMedium?.copyWith(
@@ -172,6 +261,32 @@ class ProfileScreen extends ConsumerWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AlertPill extends StatelessWidget {
+  const _AlertPill({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: color,
+        ),
       ),
     );
   }

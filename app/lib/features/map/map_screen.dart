@@ -389,7 +389,39 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         onLogHarvest: target.vendo == null
             ? null
             : () => _openHarvestSheet(context, target.vendo!),
+        onMarkJobDone: !target.isJob
+            ? null
+            : () => _confirmMarkJobDone(target),
       ),
+    );
+  }
+
+  Future<void> _confirmMarkJobDone(MapTarget target) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Mark as Tapos?'),
+        content: Text(
+          'Markahan bang Tapos ang trabahong "${target.title}"? Aalisin ito sa Schedule list.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text('Mark Tapos'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final err = await ref.read(mapControllerProvider.notifier).markJobDone(target.id);
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(content: Text(err ?? 'Marked as Tapos: ${target.title}')),
     );
   }
 

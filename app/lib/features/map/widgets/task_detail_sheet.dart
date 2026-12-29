@@ -14,6 +14,7 @@ class TaskDetailSheet extends StatelessWidget {
     required this.onPinCurrentGps,
     required this.onPickOnMap,
     this.onLogHarvest,
+    this.onMarkJobDone,
     super.key,
   });
 
@@ -24,6 +25,7 @@ class TaskDetailSheet extends StatelessWidget {
   final VoidCallback onPinCurrentGps;
   final VoidCallback onPickOnMap;
   final VoidCallback? onLogHarvest;
+  final VoidCallback? onMarkJobDone;
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +36,7 @@ class TaskDetailSheet extends StatelessWidget {
     final canHarvest = user.canLogHarvest && vendo != null && vendo.isPercentage;
 
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -203,6 +205,21 @@ class TaskDetailSheet extends StatelessWidget {
                       },
                 icon: const Icon(Icons.monetization_on_outlined),
                 label: Text(isOffline ? 'Log Harvest (Offline)' : 'Log Harvest'),
+              ),
+            ],
+            if (target.isJob && onMarkJobDone != null) ...[
+              const SizedBox(height: 8),
+              FilledButton.tonalIcon(
+                onPressed: isOffline
+                    ? null
+                    : () {
+                        Navigator.pop(context);
+                        onMarkJobDone?.call();
+                      },
+                icon: const Icon(Icons.task_alt),
+                label: Text(
+                  isOffline ? 'Mark as Tapos (Offline)' : 'Mark as Tapos',
+                ),
               ),
             ],
             if (user.canPinGps) ...[

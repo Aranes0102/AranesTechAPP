@@ -142,6 +142,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(themeModeProvider), ThemeMode.light);
 
+    await tester.scrollUntilVisible(find.byType(Switch), 150);
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(container.read(themeModeProvider), ThemeMode.dark);

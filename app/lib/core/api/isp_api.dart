@@ -4,6 +4,7 @@ import '../config.dart';
 import '../models/isp_dashboard_models.dart';
 import '../models/isp_user.dart';
 import '../models/map_models.dart';
+import '../models/ops_models.dart';
 
 class IspApiException implements Exception {
   const IspApiException(this.message, {this.statusCode});
@@ -714,6 +715,143 @@ class IspApi {
       final body = res.data ?? const {};
       if (body['success'] != true) {
         throw IspApiException((body['error'] ?? 'Hindi madagdagan ang oras.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  // ===== PHASE 3: SUPPORT TICKETS & STAFF PAY =====
+
+  Future<List<SupportTicket>> getTickets() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/tickets',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-load ang tickets.').toString());
+      }
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map((m) => SupportTicket.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> replyTicket({required String id, required String message}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/tickets/${Uri.encodeComponent(id)}/reply',
+        data: {'message': message},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi maipadala ang reply.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> updateTicketStatus({
+    required String id,
+    required String status,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/tickets/${Uri.encodeComponent(id)}/status',
+        data: {'status': status},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-update ang status.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<StaffPaySnapshot> getStaffPay({String? week}) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/staff-pay',
+        queryParameters: (week != null && week.trim().isNotEmpty)
+            ? {'week': week.trim()}
+            : null,
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-load ang Staff Pay.').toString());
+      }
+      return StaffPaySnapshot.fromJson(
+        Map<String, dynamic>.from(body['data'] as Map),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> markJobDone({required String jobId, required bool done}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/staff-pay/job/${Uri.encodeComponent(jobId)}',
+        data: {'done': done},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-update ang trabaho.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> approveJob({required String jobId, required bool approved}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/staff-pay/job/${Uri.encodeComponent(jobId)}',
+        data: {'approved': approved},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-approve ang trabaho.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> createStaffJob({
+    required String staff,
+    required String kind,
+    required String unit,
+    String note = '',
+    String? at,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/staff-pay/job',
+        data: {
+          'staff': staff,
+          'kind': kind,
+          'unit': unit,
+          if (note.trim().isNotEmpty) 'note': note.trim(),
+          if (at != null && at.trim().isNotEmpty) 'at': at.trim(),
+        },
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException((body['error'] ?? 'Hindi ma-save ang trabaho.').toString());
       }
     } on DioException catch (e) {
       _handleDioError(e);
