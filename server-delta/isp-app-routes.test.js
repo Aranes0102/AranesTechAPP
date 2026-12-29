@@ -135,6 +135,13 @@ function createHarness() {
     ],
   };
 
+  const juanfiOffline = {};
+  const juanfiStore = {
+    '10.0.0.1|8728|api': [{ id: 'jf_d1', name: 'Vendo One', ip: '10.0.6.5' }],
+  };
+  let mockApiCall = async () => ({ success: false, error: 'Router down' });
+  let mockNodemcuFetch = async () => ({ ok: false, status: 0, error: 'timeout' });
+
   const support = createIspAppSupport({
     tokenSecret: 'test-secret-key-123',
     bcrypt: fakeBcrypt,
@@ -150,6 +157,27 @@ function createHarness() {
       if (!routerAllowed(req, rid)) return null;
       const owner = routerListOwner(req);
       return (savedRouters[owner] || []).find((r) => r.id === rid) || null;
+    },
+    ownedRouterConfig: (req, rid) => {
+      if (!routerAllowed(req, rid)) return null;
+      const owner = routerListOwner(req);
+      return (savedRouters[owner] || []).find((r) => r.id === rid) || null;
+    },
+    runInRouter: (_req, _cfg, fn) => fn(),
+    apiCall: (cmd, args) => mockApiCall(cmd, args),
+    juanfiRouterFetch: (dev, path, opts) => mockNodemcuFetch(dev, path, opts),
+    loadJuanfiStore: () => juanfiStore,
+    loadJuanfiOffline: () => juanfiOffline,
+    saveJuanfiOffline: (v) => {
+      if (v === juanfiOffline) return;
+      for (const k of Object.keys(juanfiOffline)) delete juanfiOffline[k];
+      Object.assign(juanfiOffline, v);
+    },
+    ipInBlock: (addr, block) => {
+      if (String(block).endsWith('.0/24')) {
+        return String(addr || '').startsWith(String(block).slice(0, -4));
+      }
+      return false;
     },
     isValidCoord: () => true,
     getStaffTabs: () => [{ key: 'harvest', label: 'Harvest' }],
@@ -220,6 +248,9 @@ function createHarness() {
     staffPay,
     kv,
     support,
+    juanfiOffline,
+    setMockApiCall: (fn) => { mockApiCall = fn; },
+    setMockNodemcuFetch: (fn) => { mockNodemcuFetch = fn; },
     advanceMs: (ms) => { clock += ms; },
     call,
   };
@@ -437,4 +468,83 @@ test('POST coord syncs to matching Netmap node without duplicating blank custome
   assert.equal(node.lng, 123.512345);
   // Keeps customer.mapCoord blank so Web Dashboard Netmap does not duplicate pins.
   assert.equal(h.users.find((u) => u.username === 'vendo1').mapCoord, '');
+});
+
+test('POST /api/isp-app/diagnose checks router, WAN, vendo, hosts and updates juanfi-offline', async () => {
+  const h = createHarness();
+  const adminTok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'admin', password: 'admin' } })).body.data.token;
+  const s1Tok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'staff1', password: 'staff1' } })).body.data.token;
+
+  // Unauthorized router for staff1 -> 403
+  assert.equal((await h.call('POST', '/api/isp-app/diagnose', {
+    token: s1Tok,
+    body: { routerId: 'r2', vendoDeviceId: 'jf_d1' },
+  })).status, 403);
+
+  // 1. Router down -> router_down & records juanfi-offline
+  h.setMockApiCall(async () => ({ success: false, error: 'Connection refused' }));
+  const downRes = await h.call('POST', '/api/isp-app/diagnose', {
+    token: adminTok,
+    body: { routerId: 'r1', vendoDeviceId: 'jf_d1' },
+  });
+  assert.equal(downRes.status, 200);
+  assert.equal(downRes.body.data.newStatus, 'router_down');
+  assert.equal(downRes.body.data.statusChanged, true);
+  assert.ok(h.juanfiOffline['10.0.0.1|8728|api'].jf_d1);
+
+  // 2. Router online, WAN 100% loss -> no_internet
+  h.setMockApiCall(async (cmd, args = []) => {
+    if (cmd === '/system/resource/print') {
+      return { success: true, data: [{ 'cpu-load': '15', 'free-memory': '500', 'total-memory': '1000', uptime: '2d' }] };
+    }
+    if (cmd === '/ping' && args.includes('=address=8.8.8.8')) {
+      return { success: true, data: [{ sent: '3', received: '0', 'packet-loss': '100' }] };
+    }
+    return { success: true, data: [] };
+  });
+  const wanDown = await h.call('POST', '/api/isp-app/diagnose', {
+    token: adminTok,
+    body: { routerId: 'r1', vendoDeviceId: 'jf_d1' },
+  });
+  assert.equal(wanDown.body.data.newStatus, 'no_internet');
+  assert.match(wanDown.body.data.verdict, /WALANG INTERNET/);
+
+  // 3. WAN OK, vendo NodeMCU down, BUT subnet has active hosts -> warning
+  h.setMockApiCall(async (cmd, args = []) => {
+    if (cmd === '/system/resource/print') {
+      return { success: true, data: [{ 'cpu-load': '18', 'free-memory': '640', 'total-memory': '1000', uptime: '3d' }] };
+    }
+    if (cmd === '/ping' && args.includes('=address=8.8.8.8')) {
+      return { success: true, data: [{ sent: '3', received: '3', 'packet-loss': '0', 'avg-rtt': '24ms' }] };
+    }
+    if (cmd === '/ping' && args.includes('=address=10.0.6.5')) {
+      return { success: true, data: [{ sent: '3', received: '0', 'packet-loss': '100' }] };
+    }
+    if (cmd === '/ip/hotspot/host/print') {
+      return { success: true, data: [{ address: '10.0.6.10' }, { address: '10.0.6.11' }, { address: '10.0.9.5' }] };
+    }
+    if (cmd === '/ip/hotspot/active/print') {
+      return { success: true, data: [{ address: '10.0.6.10' }] };
+    }
+    return { success: true, data: [] };
+  });
+  h.setMockNodemcuFetch(async () => ({ ok: false, status: 0, error: 'timeout' }));
+  const warnRes = await h.call('POST', '/api/isp-app/diagnose', {
+    token: adminTok,
+    body: { routerId: 'r1', vendoDeviceId: 'jf_d1' },
+  });
+  assert.equal(warnRes.body.data.newStatus, 'warning');
+  assert.equal(warnRes.body.data.hosts.hostCount, 2);
+  assert.equal(warnRes.body.data.hosts.activeCount, 1);
+  assert.match(warnRes.body.data.verdict, /Gumagana ang linya\/antenna/);
+
+  // 4. NodeMCU now responds alive (401 counts as alive) -> clears juanfi-offline & online!
+  h.setMockNodemcuFetch(async () => ({ ok: false, status: 401, error: '' }));
+  const okRes = await h.call('POST', '/api/isp-app/diagnose', {
+    token: adminTok,
+    body: { routerId: 'r1', vendoDeviceId: 'jf_d1' },
+  });
+  assert.equal(okRes.body.data.newStatus, 'online');
+  assert.equal(okRes.body.data.statusChanged, true);
+  assert.equal(h.juanfiOffline['10.0.0.1|8728|api'].jf_d1, undefined);
 });

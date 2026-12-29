@@ -288,6 +288,40 @@ class IspApi {
     }
   }
 
+  Future<DiagnoseResult> diagnoseTarget({
+    required String routerId,
+    String vendoDeviceId = '',
+    String vendoIp = '',
+    String vendoName = '',
+    String ipBlock = '',
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/diagnose',
+        data: {
+          'routerId': routerId,
+          if (vendoDeviceId.isNotEmpty) 'vendoDeviceId': vendoDeviceId,
+          if (vendoIp.isNotEmpty) 'vendoIp': vendoIp,
+          if (vendoName.isNotEmpty) 'vendoName': vendoName,
+          if (ipBlock.isNotEmpty) 'ipBlock': ipBlock,
+        },
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-diagnose ngayon.').toString(),
+        );
+      }
+      final data = body['data'] is Map
+          ? Map<String, dynamic>.from(body['data'] as Map)
+          : const <String, dynamic>{};
+      return DiagnoseResult.fromJson(data);
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
   Future<HarvestSubmitResult> submitHarvest({
     required String username,
     required double coins,

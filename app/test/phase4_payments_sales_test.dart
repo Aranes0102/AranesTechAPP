@@ -61,6 +61,32 @@ class _FakePhase4Api extends IspApi {
   }
 
   @override
+  Future<List<HarvestVendo>> getHarvest() async => const [
+        HarvestVendo(
+          username: 'salva',
+          fullName: 'Salva Vendo',
+          vendoName: 'Salva Vendo',
+          routerLabel: 'Router 3',
+          harvests: [
+            HarvestRecord(
+              at: '2026-12-26',
+              gross: 1500,
+              systemCoins: 1534,
+              coinDiff: -34,
+              by: 'ronel',
+            ),
+            HarvestRecord(
+              at: '2026-11-29',
+              gross: 1195,
+              systemCoins: 1180,
+              coinDiff: 15,
+              by: 'ronel',
+            ),
+          ],
+        ),
+      ];
+
+  @override
   Future<CoinBoardSnapshot> getSalesCoinBoard() async => const CoinBoardSnapshot(
         rows: [
           CoinBoardRow(
@@ -99,15 +125,24 @@ void main() {
     expect(staffPay.canRecordPayment, isTrue);
     expect(staffPay.canViewSales, isTrue);
 
-    const staffNone = IspUser(
+    const staffField = IspUser(
       id: 's2',
       username: 's2',
       fullName: 'Staff Two',
       role: 'staff',
       privileges: ['taskmap'],
     );
-    expect(staffNone.canViewPayments, isFalse);
-    expect(staffNone.canViewSales, isFalse);
+    expect(staffField.canViewPayments, isFalse);
+    expect(staffField.canViewSales, isTrue);
+
+    const staffSupportOnly = IspUser(
+      id: 's3',
+      username: 's3',
+      fullName: 'Staff Three',
+      role: 'staff',
+      privileges: ['support'],
+    );
+    expect(staffSupportOnly.canViewSales, isFalse);
 
     final req = CustomerPaymentRequest.fromJson({
       'id': 'p1',
@@ -256,5 +291,17 @@ void main() {
     await tester.tap(find.text('30 Days'));
     await tester.pumpAndSettle();
     expect(find.text('₱20000'), findsOneWidget);
+
+    await tester.tap(find.text('Variance'));
+    await tester.pumpAndSettle();
+    expect(find.text('TOTAL SHORT'), findsOneWidget);
+    expect(find.text('TOTAL OVER'), findsOneWidget);
+    expect(find.text('-₱34'), findsWidgets);
+    expect(find.text('+₱15'), findsWidgets);
+
+    await tester.tap(find.text('Short Only'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('System: ₱1534 · Actual: ₱1500'), findsOneWidget);
+    expect(find.textContaining('System: ₱1180 · Actual: ₱1195'), findsNothing);
   });
 }

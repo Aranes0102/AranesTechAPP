@@ -93,6 +93,8 @@ class MapState {
     this.netmapRoles = const {},
     this.offlineDevices = const [],
     this.pendingDevices = const [],
+    this.todaySalesByKey = const {},
+    this.diagnosedResults = const {},
     this.staffPings = const [],
     this.filter = MapFilter.all,
     this.showNetmapLayer = true,
@@ -118,6 +120,8 @@ class MapState {
   final Map<String, String> netmapRoles;
   final List<NetMapOfflineDevice> offlineDevices;
   final List<NetMapOfflineDevice> pendingDevices;
+  final Map<String, double> todaySalesByKey;
+  final Map<String, DiagnoseResult> diagnosedResults;
   final List<StaffGpsPing> staffPings;
   final MapFilter filter;
   final bool showNetmapLayer;
@@ -139,7 +143,27 @@ class MapState {
         tasks: tasks,
         offlineDevices: offlineDevices,
         pendingDevices: pendingDevices,
+        diagnosedByDeviceId: diagnosedResults,
       );
+
+  double? todaySalesForVendo(HarvestVendo v) {
+    final name = v.vendoName.trim().toLowerCase();
+    final full = v.fullName.trim().toLowerCase();
+    final rid = v.routerId.trim().toLowerCase();
+    if (name.isNotEmpty) {
+      final exact = todaySalesByKey['$rid|$name'];
+      if (exact != null) return exact;
+      final byName = todaySalesByKey[name];
+      if (byName != null) return byName;
+    }
+    if (full.isNotEmpty) {
+      final exact = todaySalesByKey['$rid|$full'];
+      if (exact != null) return exact;
+      final byFull = todaySalesByKey[full];
+      if (byFull != null) return byFull;
+    }
+    return null;
+  }
 
   List<MapTarget> get allTargets {
     final out = <MapTarget>[];
@@ -230,6 +254,8 @@ class MapState {
     Map<String, String>? netmapRoles,
     List<NetMapOfflineDevice>? offlineDevices,
     List<NetMapOfflineDevice>? pendingDevices,
+    Map<String, double>? todaySalesByKey,
+    Map<String, DiagnoseResult>? diagnosedResults,
     List<StaffGpsPing>? staffPings,
     MapFilter? filter,
     bool? showNetmapLayer,
@@ -259,6 +285,8 @@ class MapState {
         netmapRoles: netmapRoles ?? this.netmapRoles,
         offlineDevices: offlineDevices ?? this.offlineDevices,
         pendingDevices: pendingDevices ?? this.pendingDevices,
+        todaySalesByKey: todaySalesByKey ?? this.todaySalesByKey,
+        diagnosedResults: diagnosedResults ?? this.diagnosedResults,
         staffPings: staffPings ?? this.staffPings,
         filter: filter ?? this.filter,
         showNetmapLayer: showNetmapLayer ?? this.showNetmapLayer,

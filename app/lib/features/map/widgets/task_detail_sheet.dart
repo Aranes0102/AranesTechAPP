@@ -18,6 +18,9 @@ class TaskDetailSheet extends StatelessWidget {
     this.netmapChildren = const [],
     this.faultOrigin,
     this.isFaultOrigin = false,
+    this.todaySales,
+    this.onDiagnose,
+    this.highlightDiagnose = false,
     this.onLogHarvest,
     this.onMarkJobDone,
     this.onRecordPayment,
@@ -32,6 +35,9 @@ class TaskDetailSheet extends StatelessWidget {
   final List<NetMapPin> netmapChildren;
   final NetMapPin? faultOrigin;
   final bool isFaultOrigin;
+  final double? todaySales;
+  final VoidCallback? onDiagnose;
+  final bool highlightDiagnose;
   final VoidCallback onNavigate;
   final VoidCallback onPinCurrentGps;
   final VoidCallback onPickOnMap;
@@ -107,8 +113,32 @@ class TaskDetailSheet extends StatelessWidget {
                 style: tt.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
               ),
             ],
+            if (highlightDiagnose && onDiagnose != null) ...[
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: (netmapPin?.warning == true && !isFaultOrigin)
+                      ? Colors.orange.shade800
+                      : Colors.red.shade700,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: isOffline
+                    ? null
+                    : () {
+                        Navigator.pop(context);
+                        onDiagnose!.call();
+                      },
+                icon: const Icon(Icons.troubleshoot),
+                label: Text(isOffline ? 'Diagnose (Offline)' : 'Diagnose Now'),
+              ),
+            ],
             const Divider(height: 20),
             if (vendo != null) ...[
+              if (todaySales != null)
+                _InfoRow(
+                  label: 'Today Sales',
+                  value: '₱${todaySales!.toStringAsFixed(0)}',
+                ),
               if (vendo.lockCode.isNotEmpty)
                 ListTile(
                   dense: true,
@@ -153,6 +183,10 @@ class TaskDetailSheet extends StatelessWidget {
                   label: 'Last Harvest',
                   value: vendo.lastHarvestAt.split('T').first,
                 ),
+              if (vendo.harvests.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                _HarvestVarianceCard(harvests: vendo.harvests),
+              ],
               if (!vendo.isPercentage)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
@@ -300,6 +334,19 @@ class TaskDetailSheet extends StatelessWidget {
                 ),
               ),
             ],
+            if (!highlightDiagnose && onDiagnose != null) ...[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: isOffline
+                    ? null
+                    : () {
+                        Navigator.pop(context);
+                        onDiagnose!.call();
+                      },
+                icon: const Icon(Icons.troubleshoot, size: 18),
+                label: Text(isOffline ? 'Diagnose (Offline)' : 'Diagnose'),
+              ),
+            ],
             if (user.canPinGps) ...[
               const SizedBox(height: 8),
               Row(
@@ -368,6 +415,122 @@ class _KindBadge extends StatelessWidget {
           fontWeight: FontWeight.w700,
           color: Colors.white,
         ),
+      ),
+    );
+  }
+}
+
+class _HarvestVarianceCard extends StatelessWidget {
+  const _HarvestVarianceCard({required this.harvests});
+
+  final List<HarvestRecord> harvests;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final recent = harvests.reversed.take(5).toList();
+    final latest = recent.first;
+    final diff = latest.effectiveDiff;
+    final diffColor = latest.isShort
+        ? Colors.red.shade700
+        : (latest.isOver ? Colors.green.shade700 : cs.onSurfaceVariant);
+    final diffLabel = !latest.hasSystemCoins
+        ? 'No system reading'
+        : (latest.isShort
+            ? '-₱${diff.abs().toStringAsFixed(0)} (Short)'
+            : (latest.isOver
+                ? '+₱${diff.toStringAsFixed(0)} (Over)'
+                : '₱0 (Exact)'));
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: latest.isShort
+              ? Colors.red.shade300
+              : cs.outlineVariant,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Sales Variance (${latest.at}${latest.by.isNotEmpty ? ' · ${latest.by}' : ''})',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  latest.hasSystemCoins
+                      ? 'System: ₱${latest.systemCoins!.toStringAsFixed(0)}'
+                      : 'System: —',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  'Actual: ₱${latest.gross.toStringAsFixed(0)}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Variance: $diffLabel',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: diffColor,
+            ),
+          ),
+          if (recent.length > 1) ...[
+            const Divider(height: 14),
+            for (final h in recent.skip(1))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${h.at}${h.by.isNotEmpty ? ' · ${h.by}' : ''}',
+                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                      ),
+                    ),
+                    Text(
+                      h.hasSystemCoins
+                          ? '₱${h.systemCoins!.toStringAsFixed(0)} → ₱${h.gross.toStringAsFixed(0)}'
+                          : '₱${h.gross.toStringAsFixed(0)}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      !h.hasSystemCoins
+                          ? '—'
+                          : (h.effectiveDiff < 0
+                              ? '-₱${h.effectiveDiff.abs().toStringAsFixed(0)}'
+                              : (h.effectiveDiff > 0
+                                  ? '+₱${h.effectiveDiff.toStringAsFixed(0)}'
+                                  : '0')),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: h.isShort
+                            ? Colors.red.shade700
+                            : (h.isOver
+                                ? Colors.green.shade700
+                                : cs.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
       ),
     );
   }

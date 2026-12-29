@@ -472,4 +472,98 @@ void main() {
       findsOneWidget,
     );
   });
+
+  test('HarvestRecord parses variance and DiagnoseResult overrides topology status',
+      () {
+    final rec = HarvestRecord.fromJson({
+      'at': '2026-12-26',
+      'gross': '1500',
+      'systemCoins': '1534',
+      'coinDiff': '-34',
+      'by': 'ronel',
+    });
+    expect(rec.hasSystemCoins, isTrue);
+    expect(rec.isShort, isTrue);
+    expect(rec.isOver, isFalse);
+    expect(rec.effectiveDiff, -34);
+
+    final diag = DiagnoseResult.fromJson({
+      'routerId': 'r1',
+      'vendoDeviceId': 'jf_1',
+      'severity': 'ok',
+      'newStatus': 'online',
+      'statusChanged': true,
+      'verdict': 'OK ang Router, Internet, at Vendo.',
+    });
+
+    final topology = buildNetMapTopology(
+      nodes: const [],
+      links: const {},
+      roles: const {},
+      vendos: const [
+        HarvestVendo(
+          username: 'v1',
+          fullName: 'Vendo One',
+          linkRef: 'jf_1',
+          mapCoord: '13.64,123.48',
+        ),
+      ],
+      tasks: const [],
+      offlineDevices: const [
+        NetMapOfflineDevice(id: 'jf_1', minutes: 90),
+      ],
+      diagnosedByDeviceId: {'jf_1': diag},
+    );
+    expect(topology.origins, isEmpty);
+    expect(topology.pins['c:v1']!.offline, isFalse);
+  });
+
+  testWidgets('TaskDetailSheet displays variance and highlighted Diagnose Now button',
+      (tester) async {
+    const v = HarvestVendo(
+      username: 'salva',
+      fullName: 'Salva Vendo',
+      vendoName: 'Salva Vendo',
+      routerId: 'r1',
+      linkRef: 'jf_salva',
+      mapCoord: '13.65,123.48',
+      harvests: [
+        HarvestRecord(
+          at: '2026-12-26',
+          gross: 1500,
+          systemCoins: 1534,
+          coinDiff: -34,
+          by: 'ronel',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TaskDetailSheet(
+            target: MapTarget(
+              kind: MapTargetKind.harvest,
+              id: v.username,
+              title: v.displayName,
+              coord: v.coord,
+              vendo: v,
+            ),
+            user: staffNoHarvest,
+            isOffline: false,
+            todaySales: 450,
+            highlightDiagnose: true,
+            onDiagnose: () {},
+            onNavigate: () {},
+            onPinCurrentGps: () {},
+            onPickOnMap: () {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Diagnose Now'), findsOneWidget);
+    expect(find.text('₱450'), findsOneWidget);
+    expect(find.textContaining('-₱34 (Short)'), findsOneWidget);
+    expect(find.textContaining('System: ₱1534'), findsOneWidget);
+  });
 }

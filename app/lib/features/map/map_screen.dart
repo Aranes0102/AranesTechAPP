@@ -11,6 +11,7 @@ import '../../core/platform/external_nav.dart';
 import '../auth/auth_controller.dart';
 import 'map_controller.dart';
 import 'map_state.dart';
+import 'widgets/diagnose_sheet.dart';
 import 'widgets/log_harvest_sheet.dart';
 import 'widgets/navigation_hud.dart';
 import 'widgets/task_detail_sheet.dart';
@@ -163,8 +164,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                       .map(
                         (pin) => Marker(
                           point: pin.point,
-                          width: 30,
-                          height: 30,
+                          width: 112,
+                          height: 52,
                           child: GestureDetector(
                             onTap: () => _openNetMapNodeSheet(
                               context,
@@ -188,14 +189,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                       final nmPin = t.vendo != null
                           ? topology.pinForVendo(t.vendo!)
                           : null;
+                      final todaySales = t.vendo != null
+                          ? state.todaySalesForVendo(t.vendo!)
+                          : null;
                       return Marker(
                         point: t.coord!.toLatLng(),
-                        width: 40,
-                        height: 40,
+                        width: 124,
+                        height: 60,
                         child: GestureDetector(
                           onTap: () => _openTargetSheet(context, t, user),
                           child: _TargetPin(
                             target: t,
+                            todaySales: todaySales,
                             isOffline: nmPin?.offline ?? false,
                             isWarning: nmPin?.warning ?? false,
                             isFaultOrigin: nmPin != null &&
@@ -486,6 +491,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             ? topology.rootOfflineAncestor(nmPin.key)
             : null;
         final isFaultOrigin = nmPin != null && topology.isOrigin(nmPin.key);
+        final todaySales = target.vendo != null
+            ? st.todaySalesForVendo(target.vendo!)
+            : null;
+        final diagRouterId = (target.vendo?.routerId.isNotEmpty ?? false)
+            ? target.vendo!.routerId
+            : (nmPin?.routerId ?? '');
+        final diagVendoId = (target.vendo?.linkRef.isNotEmpty ?? false)
+            ? target.vendo!.linkRef
+            : (nmPin?.vendoDeviceId ?? '');
+        final diagVendoIp = target.vendo?.vendoIp ?? '';
+        final highlightDiag =
+            isFaultOrigin || (nmPin?.offline ?? false) || (nmPin?.warning ?? false);
 
         return TaskDetailSheet(
           target: target,
@@ -496,6 +513,25 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           netmapChildren: nmChildren,
           faultOrigin: faultOrigin,
           isFaultOrigin: isFaultOrigin,
+          todaySales: todaySales,
+          highlightDiagnose: highlightDiag,
+          onDiagnose: diagRouterId.isEmpty
+              ? null
+              : () => _openDiagnoseSheet(
+                    context,
+                    title: target.title,
+                    routerId: diagRouterId,
+                    vendoDeviceId: diagVendoId,
+                    vendoIp: diagVendoIp,
+                    vendoName: target.title,
+                    ipBlock: nmPin?.node?.ipBlock ?? '',
+                    onNavigate: target.hasCoord
+                        ? () async {
+                            await ctrl.startNavigation(target);
+                            _mapCtrl.move(target.coord!.toLatLng(), 14.5);
+                          }
+                        : null,
+                  ),
           onNavigate: () async {
             await ctrl.startNavigation(target);
             if (target.hasCoord) {
@@ -612,6 +648,34 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
   }
 
+  void _openDiagnoseSheet(
+    BuildContext context, {
+    required String title,
+    required String routerId,
+    String vendoDeviceId = '',
+    String vendoIp = '',
+    String vendoName = '',
+    String ipBlock = '',
+    VoidCallback? onNavigate,
+  }) {
+    final ctrl = ref.read(mapControllerProvider.notifier);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => DiagnoseSheet(
+        title: title,
+        onRunDiagnose: () => ctrl.runDiagnose(
+          routerId: routerId,
+          vendoDeviceId: vendoDeviceId,
+          vendoIp: vendoIp,
+          vendoName: vendoName,
+          ipBlock: ipBlock,
+        ),
+        onNavigate: onNavigate,
+      ),
+    );
+  }
+
   void _openNetMapNodeSheet(
     BuildContext context,
     NetMapPin pin,
@@ -711,6 +775,47 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   subtitle: Text(pin.note),
                 ),
               const SizedBox(height: 12),
+              if (pin.routerId.isNotEmpty) ...[
+                if (isOrigin || pin.offline || pin.warning)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: (pin.warning && !isOrigin)
+                          ? Colors.orange.shade800
+                          : Colors.red.shade700,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _openDiagnoseSheet(
+                        context,
+                        title: pin.name,
+                        routerId: pin.routerId,
+                        vendoDeviceId: pin.vendoDeviceId,
+                        vendoName: pin.name,
+                        ipBlock: pin.node?.ipBlock ?? '',
+                      );
+                    },
+                    icon: const Icon(Icons.troubleshoot),
+                    label: const Text('Diagnose Now'),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _openDiagnoseSheet(
+                        context,
+                        title: pin.name,
+                        routerId: pin.routerId,
+                        vendoDeviceId: pin.vendoDeviceId,
+                        vendoName: pin.name,
+                        ipBlock: pin.node?.ipBlock ?? '',
+                      );
+                    },
+                    icon: const Icon(Icons.troubleshoot, size: 18),
+                    label: const Text('Diagnose'),
+                  ),
+                const SizedBox(height: 8),
+              ],
               Row(
                 children: [
                   Expanded(
@@ -1099,12 +1204,14 @@ class _HudPill extends StatelessWidget {
 class _TargetPin extends StatelessWidget {
   const _TargetPin({
     required this.target,
+    this.todaySales,
     this.isOffline = false,
     this.isWarning = false,
     this.isFaultOrigin = false,
   });
 
   final MapTarget target;
+  final double? todaySales;
   final bool isOffline;
   final bool isWarning;
   final bool isFaultOrigin;
@@ -1139,51 +1246,87 @@ class _TargetPin extends StatelessWidget {
       icon = Icons.link_off;
     }
 
-    return Stack(
-      clipBehavior: Clip.none,
-      alignment: Alignment.center,
+    final shortName = target.title.split('·').first.trim();
+    final labelText = target.vendo != null
+        ? (isOffline
+            ? '$shortName · OFF'
+            : (todaySales != null
+                ? '$shortName · ₱${todaySales!.toStringAsFixed(0)}'
+                : shortName))
+        : shortName;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: bg,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: isFaultOrigin
-                  ? Colors.yellowAccent
-                  : (isOffline ? Colors.red.shade200 : Colors.white),
-              width: isFaultOrigin || isOffline ? 3 : 2.5,
-            ),
-            boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black26)],
-          ),
-          child: Icon(icon, size: 17, color: Colors.white),
-        ),
-        if (isFaultOrigin)
-          Positioned(
-            top: -2,
-            right: -2,
-            child: Container(
-              width: 15,
-              height: 15,
+        Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: 34,
+              height: 34,
               decoration: BoxDecoration(
-                color: Colors.red.shade900,
+                color: bg,
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 1.5),
+                border: Border.all(
+                  color: isFaultOrigin
+                      ? Colors.yellowAccent
+                      : (isOffline ? Colors.red.shade200 : Colors.white),
+                  width: isFaultOrigin || isOffline ? 3 : 2.5,
+                ),
+                boxShadow: const [BoxShadow(blurRadius: 4, color: Colors.black26)],
               ),
-              child: const Center(
-                child: Text(
-                  '!',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900,
-                    height: 1,
+              child: Icon(icon, size: 17, color: Colors.white),
+            ),
+            if (isFaultOrigin)
+              Positioned(
+                top: -2,
+                right: -2,
+                child: Container(
+                  width: 15,
+                  height: 15,
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade900,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 1.5),
+                  ),
+                  child: const Center(
+                    child: Text(
+                      '!',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        height: 1,
+                      ),
+                    ),
                   ),
                 ),
               ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Container(
+          constraints: const BoxConstraints(maxWidth: 118),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: isOffline
+                ? Colors.red.shade800.withValues(alpha: 0.92)
+                : Colors.black.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            labelText,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              height: 1.2,
             ),
           ),
+        ),
       ],
     );
   }
@@ -1213,49 +1356,76 @@ class _NetMapNodePin extends StatelessWidget {
       _ => Icons.wifi,
     };
 
-    return Stack(
-      clipBehavior: Clip.none,
-      alignment: Alignment.center,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 26,
-          height: 26,
-          decoration: BoxDecoration(
-            color: bg,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: isFaultOrigin ? Colors.yellowAccent : Colors.white,
-              width: isFaultOrigin ? 2.5 : 1.8,
-            ),
-            boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black26)],
-          ),
-          child: Icon(icon, size: 14, color: Colors.white),
-        ),
-        if (isFaultOrigin)
-          Positioned(
-            top: -3,
-            right: -3,
-            child: Container(
-              width: 13,
-              height: 13,
+        Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: 26,
+              height: 26,
               decoration: BoxDecoration(
-                color: Colors.red.shade900,
+                color: bg,
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 1.2),
+                border: Border.all(
+                  color: isFaultOrigin ? Colors.yellowAccent : Colors.white,
+                  width: isFaultOrigin ? 2.5 : 1.8,
+                ),
+                boxShadow: const [BoxShadow(blurRadius: 3, color: Colors.black26)],
               ),
-              child: const Center(
-                child: Text(
-                  '!',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w900,
-                    height: 1,
+              child: Icon(icon, size: 14, color: Colors.white),
+            ),
+            if (isFaultOrigin)
+              Positioned(
+                top: -3,
+                right: -3,
+                child: Container(
+                  width: 13,
+                  height: 13,
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade900,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 1.2),
+                  ),
+                  child: const Center(
+                    child: Text(
+                      '!',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w900,
+                        height: 1,
+                      ),
+                    ),
                   ),
                 ),
               ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Container(
+          constraints: const BoxConstraints(maxWidth: 108),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: pin.offline
+                ? Colors.red.shade800.withValues(alpha: 0.92)
+                : Colors.indigo.shade900.withValues(alpha: 0.78),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            pin.offline ? '${pin.name} · OFF' : pin.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 9,
+              fontWeight: FontWeight.w700,
+              height: 1.2,
             ),
           ),
+        ),
       ],
     );
   }

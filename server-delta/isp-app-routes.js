@@ -121,6 +121,163 @@ function isFiniteCoord(lat, lng) {
   );
 }
 
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('timeout'));
+    }, ms);
+    Promise.resolve(promise).then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function parseMikrotikDurationMs(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const msMatch = s.match(/^(\d+(?:\.\d+)?)ms$/i);
+  if (msMatch) return Math.round(Number(msMatch[1]));
+  const usMatch = s.match(/^(\d+(?:\.\d+)?)us$/i);
+  if (usMatch) return Math.round(Number(usMatch[1]) / 1000);
+  const secMatch = s.match(/^(\d+(?:\.\d+)?)s$/i);
+  if (secMatch) return Math.round(Number(secMatch[1]) * 1000);
+  // RouterOS format e.g. "00:00:00.024" or "24ms500us"
+  const combo = s.match(/^(?:(\d+)ms)?(?:(\d+)us)?$/i);
+  if (combo && (combo[1] || combo[2])) {
+    return Math.round(Number(combo[1] || 0) + Number(combo[2] || 0) / 1000);
+  }
+  const hms = s.match(/^(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/);
+  if (hms) {
+    const h = Number(hms[1] || 0);
+    const m = Number(hms[2] || 0);
+    const sec = Number(hms[3] || 0);
+    return Math.round((h * 3600 + m * 60 + sec) * 1000);
+  }
+  const num = Number(s);
+  return Number.isFinite(num) ? Math.round(num) : null;
+}
+
+function parseMikrotikPing(res) {
+  if (!res || !res.success) {
+    return {
+      ok: false,
+      sent: 0,
+      received: 0,
+      lossPct: 100,
+      avgMs: null,
+      error: String((res && res.error) || 'Ping failed'),
+    };
+  }
+  const rows = Array.isArray(res.data) ? res.data : [];
+  if (!rows.length) {
+    return { ok: false, sent: 0, received: 0, lossPct: 100, avgMs: null, error: 'No reply' };
+  }
+  const last = rows[rows.length - 1] || {};
+  const sent = Number(last.sent) || rows.length;
+  const received = last.received !== undefined
+    ? Number(last.received) || 0
+    : rows.filter((r) => r && r.time && !/timeout/i.test(String(r.status || ''))).length;
+  const lossPct = last['packet-loss'] !== undefined
+    ? Number(last['packet-loss'])
+    : (sent > 0 ? Math.round(((sent - received) / sent) * 100) : 100);
+  let avgMs = parseMikrotikDurationMs(last['avg-rtt']);
+  if (avgMs === null) {
+    const samples = rows
+      .map((r) => parseMikrotikDurationMs(r && r.time))
+      .filter((v) => v !== null);
+    if (samples.length) {
+      avgMs = Math.round(samples.reduce((a, b) => a + b, 0) / samples.length);
+    }
+  }
+  return {
+    ok: received > 0,
+    sent,
+    received,
+    lossPct: Number.isFinite(lossPct) ? Math.max(0, Math.min(100, lossPct)) : 100,
+    avgMs,
+    error: received > 0 ? '' : 'Request timeout',
+  };
+}
+
+function deriveSubnet24(ip) {
+  const s = String(ip || '').trim();
+  const m = s.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return '';
+  const nums = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (nums.some((n) => n < 0 || n > 255)) return '';
+  return `${nums[0]}.${nums[1]}.${nums[2]}.0/24`;
+}
+
+function buildDiagnoseVerdict({ router, wan, vendoPing, nodemcu, hosts, hasVendo }) {
+  if (!router || !router.online) {
+    return {
+      severity: 'critical',
+      derivedStatus: 'router_down',
+      verdict: 'Hindi maabot ang Router (offline o walang internet ang main router).',
+    };
+  }
+  if (wan && wan.checked && !wan.ok) {
+    return {
+      severity: 'critical',
+      derivedStatus: 'no_internet',
+      verdict: 'Online ang Router pero WALANG INTERNET (ISP/WAN down).',
+    };
+  }
+  if (hasVendo && (!nodemcu || !nodemcu.alive)) {
+    const hostCount = (hosts && hosts.hostCount) || 0;
+    const activeCount = (hosts && hosts.activeCount) || 0;
+    if (activeCount > 0 || hostCount > 0) {
+      return {
+        severity: 'warn',
+        derivedStatus: 'warning',
+        verdict: `Gumagana ang linya/antenna (may ${hostCount} hosts, ${activeCount} active) — Vendo / NodeMCU lang ang problema.`,
+      };
+    }
+    if (vendoPing && vendoPing.checked && vendoPing.ok) {
+      const msTxt = vendoPing.avgMs !== null ? ` (${vendoPing.avgMs}ms)` : '';
+      return {
+        severity: 'warn',
+        derivedStatus: 'warning',
+        verdict: `Na-ping ang Vendo${msTxt} pero hindi sumasagot ang NodeMCU — subukang i-restart.`,
+      };
+    }
+    return {
+      severity: 'critical',
+      derivedStatus: 'offline',
+      verdict: 'Walang sagot ang Vendo at walang hosts sa linya — posibleng putol ang cable, patay ang switch/antenna, o brownout.',
+    };
+  }
+  const cpuLoad = router.cpuLoad !== null && router.cpuLoad !== undefined ? router.cpuLoad : 0;
+  const latencyMs = router.latencyMs !== null && router.latencyMs !== undefined ? router.latencyMs : 0;
+  const wanLoss = (wan && wan.checked) ? (wan.lossPct || 0) : 0;
+  if (cpuLoad >= 85 || latencyMs >= 1500 || wanLoss >= 34) {
+    return {
+      severity: 'warn',
+      derivedStatus: 'warning',
+      verdict: `Online pero mahina/mabagal ang Router (CPU ${cpuLoad}%, ${latencyMs}ms, WAN loss ${wanLoss}%).`,
+    };
+  }
+  return {
+    severity: 'ok',
+    derivedStatus: 'online',
+    verdict: hasVendo ? 'OK ang Router, Internet, at Vendo.' : 'OK ang Router at Internet.',
+  };
+}
+
 function getOwnerNetmapNodes(netmapAll, owner) {
   if (!netmapAll || !owner) return [];
   const raw = netmapAll[owner];
@@ -169,6 +326,16 @@ function createIspAppSupport(opts) {
     routerListOwner,
     routerAllowed,
     ownedRouterEntry,
+    ownedRouterConfig,
+    runInRouter,
+    apiCall,
+    juanfiRouterFetch,
+    loadJuanfiStore,
+    loadJuanfiOffline,
+    saveJuanfiOffline,
+    ipInBlock,
+    vendoOfflineMinutes = 30,
+    routerIdForEntry,
     isValidCoord,
     getStaffTabs,
     now = () => Date.now(),
@@ -593,6 +760,238 @@ function createIspAppSupport(opts) {
         data: { jobId: job.id, mapCoord: job.mapCoord },
       });
     });
+
+    app.post('/api/isp-app/diagnose', requireIspAppUser, async (req, res) => {
+      const b = req.body || {};
+      const wantRouterId = String(b.routerId || '').trim();
+      if (!wantRouterId) {
+        return res.status(400).json({ success: false, error: 'Kailangan ng routerId.' });
+      }
+      if (typeof routerAllowed === 'function' && !routerAllowed(req, wantRouterId)) {
+        return res.status(403).json({ success: false, error: 'Walang pahintulot sa router na ito.' });
+      }
+      const entry = typeof ownedRouterEntry === 'function' ? ownedRouterEntry(req, wantRouterId) : null;
+      if (!entry) {
+        return res.status(404).json({ success: false, error: 'Walang router na ganito sa listahan mo.' });
+      }
+      const cfg = typeof ownedRouterConfig === 'function' ? ownedRouterConfig(req, wantRouterId) : null;
+      if (!cfg) {
+        return res.status(404).json({ success: false, error: 'Hindi ma-load ang config ng router.' });
+      }
+
+      const routerKey = typeof routerIdForEntry === 'function'
+        ? routerIdForEntry(entry)
+        : `${entry.host}|${entry.port}|${entry.user}`;
+      const routerLabel = entry.label || `${entry.host}:${entry.port}`;
+      const vendoDeviceId = String(b.vendoDeviceId || '').trim();
+      let vendoIp = String(b.vendoIp || '').trim();
+      let vendoName = String(b.vendoName || '').trim();
+      const rawBlock = String(b.ipBlock || '').trim();
+
+      if (vendoDeviceId && typeof loadJuanfiStore === 'function') {
+        const jStore = loadJuanfiStore() || {};
+        const list = jStore[routerKey] || jStore[wantRouterId] || [];
+        const dev = list.find((d) => String(d.id || '') === vendoDeviceId);
+        if (dev) {
+          if (!vendoIp) vendoIp = String(dev.ip || '').trim();
+          if (!vendoName) vendoName = String(dev.name || '').trim();
+        }
+      }
+      const hasVendo = !!(vendoDeviceId || vendoIp);
+      const subnetBlock = rawBlock || deriveSubnet24(vendoIp);
+
+      const runner = typeof runInRouter === 'function'
+        ? (fn) => runInRouter(req, cfg, fn)
+        : (fn) => fn();
+
+      const router = {
+        online: false,
+        latencyMs: null,
+        cpuLoad: null,
+        freeMemPct: null,
+        uptime: '',
+        boardName: '',
+        error: '',
+      };
+      const wan = { checked: false, ok: false, sent: 0, received: 0, lossPct: 100, avgMs: null, error: '' };
+      const vendoPing = { checked: false, ok: false, sent: 0, received: 0, lossPct: 100, avgMs: null, error: '' };
+      const nodemcu = { checked: false, alive: false, status: 0, latencyMs: null, error: '' };
+      const hosts = { checked: false, subnetBlock, hostCount: 0, activeCount: 0, error: '' };
+
+      const ts = now();
+      if (typeof apiCall !== 'function') {
+        router.error = 'Router diagnostics not configured.';
+      } else {
+        try {
+          await runner(async () => {
+            const t0 = now();
+            const resRes = await withTimeout(apiCall('/system/resource/print'), 7000);
+            router.latencyMs = Math.max(0, now() - t0);
+            if (!resRes || !resRes.success) {
+              router.error = String((resRes && resRes.error) || 'Hindi maabot ang router.');
+              return;
+            }
+            router.online = true;
+            const info = (Array.isArray(resRes.data) && resRes.data[0]) || {};
+            const cpu = Number(info['cpu-load']);
+            router.cpuLoad = Number.isFinite(cpu) ? cpu : null;
+            const freeMem = Number(info['free-memory']);
+            const totalMem = Number(info['total-memory']);
+            router.freeMemPct = (Number.isFinite(freeMem) && Number.isFinite(totalMem) && totalMem > 0)
+              ? Math.round((freeMem / totalMem) * 100)
+              : null;
+            router.uptime = String(info.uptime || '');
+            router.boardName = String(info['board-name'] || '');
+
+            const tasks = [];
+
+            // 2. WAN Internet check
+            tasks.push((async () => {
+              wan.checked = true;
+              try {
+                const pr = await withTimeout(apiCall('/ping', ['=address=8.8.8.8', '=count=3']), 6500);
+                Object.assign(wan, parseMikrotikPing(pr));
+              } catch (_e) {
+                wan.ok = false;
+                wan.lossPct = 100;
+                wan.error = 'WAN ping timeout';
+              }
+            })());
+
+            // 3. Vendo ICMP ping
+            if (vendoIp) {
+              tasks.push((async () => {
+                vendoPing.checked = true;
+                try {
+                  const pr = await withTimeout(apiCall('/ping', [`=address=${vendoIp}`, '=count=3']), 6500);
+                  Object.assign(vendoPing, parseMikrotikPing(pr));
+                } catch (_e) {
+                  vendoPing.ok = false;
+                  vendoPing.lossPct = 100;
+                  vendoPing.error = 'Vendo ping timeout';
+                }
+              })());
+            }
+
+            // 4. NodeMCU HTTP probe
+            if (vendoIp && typeof juanfiRouterFetch === 'function') {
+              tasks.push((async () => {
+                nodemcu.checked = true;
+                const nt0 = now();
+                try {
+                  const nr = await withTimeout(
+                    juanfiRouterFetch({ ip: vendoIp }, `/admin/api/dashboard?q=${now()}`, { headers: ['X-TOKEN:pingprobe'] }),
+                    6500
+                  );
+                  nodemcu.latencyMs = Math.max(0, now() - nt0);
+                  nodemcu.status = (nr && nr.status) || 0;
+                  nodemcu.alive = !!(nr && (nr.ok || nr.status === 401));
+                  if (!nodemcu.alive) nodemcu.error = String((nr && nr.error) || 'No response');
+                } catch (_e) {
+                  nodemcu.latencyMs = Math.max(0, now() - nt0);
+                  nodemcu.alive = false;
+                  nodemcu.error = 'Timeout';
+                }
+              })());
+            }
+
+            // 5. Subnet hosts & active users / antenna check
+            if (subnetBlock && typeof ipInBlock === 'function') {
+              tasks.push((async () => {
+                hosts.checked = true;
+                try {
+                  const [hr, ar] = await Promise.all([
+                    withTimeout(apiCall('/ip/hotspot/host/print', ['=.proplist=address,mac-address']), 6000),
+                    withTimeout(apiCall('/ip/hotspot/active/print', ['=.proplist=address,mac-address,user']), 6000),
+                  ]);
+                  if (hr && hr.success) {
+                    hosts.hostCount = (hr.data || []).filter((h) => h && ipInBlock(h.address, subnetBlock)).length;
+                  }
+                  if (ar && ar.success) {
+                    hosts.activeCount = (ar.data || []).filter((a) => a && ipInBlock(a.address, subnetBlock)).length;
+                  }
+                } catch (_e) {
+                  hosts.error = 'Host scan timeout';
+                }
+              })());
+            }
+
+            await Promise.all(tasks);
+          });
+        } catch (_e) {
+          router.online = false;
+          router.error = 'Router check timeout.';
+        }
+      }
+
+      const analysis = buildDiagnoseVerdict({
+        router,
+        wan,
+        vendoPing,
+        nodemcu,
+        hosts,
+        hasVendo,
+      });
+
+      let newStatus = analysis.derivedStatus;
+      let statusChanged = false;
+      let offlineMinutes = 0;
+
+      if (vendoDeviceId && typeof loadJuanfiOffline === 'function' && typeof saveJuanfiOffline === 'function') {
+        const allOff = loadJuanfiOffline() || {};
+        const mine = (allOff[routerKey] && typeof allOff[routerKey] === 'object') ? allOff[routerKey] : {};
+        const hadEntry = !!mine[vendoDeviceId];
+
+        if (nodemcu.checked && nodemcu.alive) {
+          if (hadEntry) {
+            delete mine[vendoDeviceId];
+            allOff[routerKey] = mine;
+            saveJuanfiOffline(allOff);
+            statusChanged = true;
+          }
+        } else {
+          const prev = mine[vendoDeviceId];
+          const since = (prev && prev.since) ? prev.since : ts;
+          mine[vendoDeviceId] = {
+            since,
+            name: vendoName || (prev && prev.name) || vendoDeviceId,
+            ip: vendoIp || (prev && prev.ip) || '',
+            lastSeenDown: ts,
+          };
+          allOff[routerKey] = mine;
+          saveJuanfiOffline(allOff);
+          offlineMinutes = Math.floor((ts - since) / 60000);
+          statusChanged = true;
+          if (newStatus === 'offline' && offlineMinutes < vendoOfflineMinutes) {
+            newStatus = 'pending';
+          }
+        }
+      }
+
+      return res.json({
+        success: true,
+        error: '',
+        data: {
+          checkedAt: new Date(ts).toISOString(),
+          routerId: wantRouterId,
+          routerLabel,
+          vendoDeviceId,
+          vendoName,
+          vendoIp,
+          subnetBlock,
+          severity: analysis.severity,
+          newStatus,
+          statusChanged,
+          offlineMinutes,
+          verdict: analysis.verdict,
+          router,
+          wan,
+          vendoPing,
+          nodemcu,
+          hosts,
+        },
+      });
+    });
   }
 
   function buildCoordResolver(owner) {
@@ -632,4 +1031,7 @@ module.exports = {
   sanitizeRoutePoints,
   hasAnyPrivilege,
   findNetmapNodeForCustomer,
+  parseMikrotikPing,
+  deriveSubnet24,
+  buildDiagnoseVerdict,
 };

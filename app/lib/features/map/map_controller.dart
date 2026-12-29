@@ -7,6 +7,7 @@ import '../../core/api/isp_api.dart';
 import '../../core/location/device_compass.dart';
 import '../../core/location/routing_service.dart';
 import '../../core/models/map_models.dart';
+import '../../core/models/ops_models.dart';
 import '../../core/storage/offline_cache.dart';
 import '../auth/auth_controller.dart';
 import 'map_state.dart';
@@ -47,6 +48,7 @@ class MapController extends Notifier<MapState> {
                 pending: const <NetMapOfflineDevice>[],
               ),
             ),
+        _api.getSalesCoinBoard().catchError((_) => const CoinBoardSnapshot()),
       ]);
       final vendos = results[0] as List<HarvestVendo>;
       final tasks = results[1] as List<ScheduleTask>;
@@ -55,6 +57,15 @@ class MapController extends Notifier<MapState> {
         List<NetMapOfflineDevice> offline,
         List<NetMapOfflineDevice> pending,
       });
+      final salesSnap = results[4] as CoinBoardSnapshot;
+      final salesByKey = <String, double>{};
+      for (final row in salesSnap.rows) {
+        final name = row.vendoName.trim().toLowerCase();
+        if (name.isEmpty) continue;
+        final rid = row.routerId.trim().toLowerCase();
+        salesByKey['$rid|$name'] = row.today.amount;
+        salesByKey.putIfAbsent(name, () => row.today.amount);
+      }
       final nowIso = DateTime.now().toUtc().toIso8601String();
       if (_username.isNotEmpty) {
         unawaited(_cache.saveSnapshot(
@@ -77,6 +88,7 @@ class MapController extends Notifier<MapState> {
         netmapRoles: netmap.roles,
         offlineDevices: offlinePair.offline,
         pendingDevices: offlinePair.pending,
+        todaySalesByKey: salesByKey,
         clearError: true,
       );
       unawaited(refreshLiveGps());
@@ -419,6 +431,37 @@ class MapController extends Notifier<MapState> {
     } catch (_) {
       return 'Hindi ma-markahan na tapos ang trabaho.';
     }
+  }
+
+  Future<DiagnoseResult> runDiagnose({
+    required String routerId,
+    String vendoDeviceId = '',
+    String vendoIp = '',
+    String vendoName = '',
+    String ipBlock = '',
+  }) async {
+    final result = await _api.diagnoseTarget(
+      routerId: routerId,
+      vendoDeviceId: vendoDeviceId,
+      vendoIp: vendoIp,
+      vendoName: vendoName,
+      ipBlock: ipBlock,
+    );
+    final key = vendoDeviceId.isNotEmpty ? vendoDeviceId : 'router:$routerId';
+    final updated = Map<String, DiagnoseResult>.from(state.diagnosedResults);
+    updated[key] = result;
+    state = state.copyWith(diagnosedResults: updated);
+    if (result.statusChanged) {
+      unawaited(
+        _api.getOfflineVendos().then((pair) {
+          state = state.copyWith(
+            offlineDevices: pair.offline,
+            pendingDevices: pair.pending,
+          );
+        }).catchError((_) {}),
+      );
+    }
+    return result;
   }
 
   Future<HarvestSubmitResult> submitHarvest({

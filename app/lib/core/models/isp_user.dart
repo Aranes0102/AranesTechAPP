@@ -52,7 +52,7 @@ class IspUser {
   /// Phase 4 billing & sales gates matching STAFF_TABS keys in server.js.
   bool get canViewPayments => _hasAny(const ['payments', 'customers', 'schedule']);
   bool get canRecordPayment => _hasAny(const ['payments', 'customers', 'schedule']);
-  bool get canViewSales => _hasAny(const ['coinslot']);
+  bool get canViewSales => _hasAny(const ['coinslot', 'harvest', 'taskmap', 'schedule']);
 
   factory IspUser.fromJson(Map<String, dynamic> json) {
     List<String> stringList(dynamic raw) {

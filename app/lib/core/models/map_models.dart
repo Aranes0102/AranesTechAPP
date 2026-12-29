@@ -71,6 +71,62 @@ VendoPinStatus classifyVendoStatus({
   return VendoPinStatus.scheduled;
 }
 
+class HarvestRecord {
+  const HarvestRecord({
+    this.at = '',
+    this.gross = 0,
+    this.systemCoins,
+    this.coinDiff,
+    this.by = '',
+    this.note = '',
+  });
+
+  final String at;
+  final double gross;
+  final double? systemCoins;
+  final double? coinDiff;
+  final String by;
+  final String note;
+
+  bool get hasSystemCoins => systemCoins != null;
+  double get effectiveDiff =>
+      coinDiff ?? (systemCoins != null ? gross - systemCoins! : 0);
+  bool get isShort => hasSystemCoins && effectiveDiff < -0.009;
+  bool get isOver => hasSystemCoins && effectiveDiff > 0.009;
+  bool get isExact => hasSystemCoins && !isShort && !isOver;
+
+  factory HarvestRecord.fromJson(Map<String, dynamic> json) {
+    double? optNum(dynamic v) {
+      if (v == null) return null;
+      final s = v.toString().trim();
+      if (s.isEmpty) return null;
+      return double.tryParse(s);
+    }
+
+    final sys = optNum(json['systemCoins']);
+    final diff = optNum(json['coinDiff']);
+    final grossVal = optNum(json['gross'] ?? json['coins']) ?? 0;
+
+    return HarvestRecord(
+      at: (json['at'] ?? '').toString(),
+      gross: grossVal,
+      systemCoins: sys,
+      coinDiff: diff,
+      by: (json['by'] ?? '').toString(),
+      note: (json['note'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'at': at,
+        'gross': gross,
+        if (systemCoins != null) 'systemCoins': systemCoins,
+        if (coinDiff != null) 'coinDiff': coinDiff,
+        'by': by,
+        'note': note,
+      };
+}
+
 class HarvestVendo {
   const HarvestVendo({
     required this.username,
@@ -90,6 +146,7 @@ class HarvestVendo {
     this.mapCoord = '',
     this.hasInternet = false,
     this.internetAmount = '',
+    this.harvests = const [],
   });
 
   final String username;
@@ -109,9 +166,11 @@ class HarvestVendo {
   final String mapCoord;
   final bool hasInternet;
   final String internetAmount;
+  final List<HarvestRecord> harvests;
 
   bool get isPercentage => vendoMode == 'percentage';
   GeoCoord? get coord => parseMapCoord(mapCoord);
+  HarvestRecord? get latestHarvest => harvests.isEmpty ? null : harvests.last;
   String get displayName =>
       vendoName.trim().isNotEmpty ? vendoName.trim() : (fullName.trim().isNotEmpty ? fullName.trim() : username);
 
@@ -140,6 +199,7 @@ class HarvestVendo {
         mapCoord: mapCoord ?? this.mapCoord,
         hasInternet: hasInternet,
         internetAmount: internetAmount,
+        harvests: harvests,
       );
 
   factory HarvestVendo.fromJson(Map<String, dynamic> json) => HarvestVendo(
@@ -160,6 +220,10 @@ class HarvestVendo {
         mapCoord: (json['mapCoord'] ?? '').toString(),
         hasInternet: json['hasInternet'] == true,
         internetAmount: (json['internetAmount'] ?? '').toString(),
+        harvests: (json['harvests'] is List ? json['harvests'] as List : const [])
+            .whereType<Map>()
+            .map((m) => HarvestRecord.fromJson(Map<String, dynamic>.from(m)))
+            .toList(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -180,6 +244,7 @@ class HarvestVendo {
         'mapCoord': mapCoord,
         'hasInternet': hasInternet,
         'internetAmount': internetAmount,
+        'harvests': harvests.map((h) => h.toJson()).toList(),
       };
 }
 
@@ -587,6 +652,203 @@ class NetMapBreakReport {
   }
 }
 
+class DiagnoseRouterCheck {
+  const DiagnoseRouterCheck({
+    this.online = false,
+    this.latencyMs,
+    this.cpuLoad,
+    this.freeMemPct,
+    this.uptime = '',
+    this.boardName = '',
+    this.error = '',
+  });
+
+  final bool online;
+  final int? latencyMs;
+  final int? cpuLoad;
+  final int? freeMemPct;
+  final String uptime;
+  final String boardName;
+  final String error;
+
+  factory DiagnoseRouterCheck.fromJson(Map<String, dynamic> json) =>
+      DiagnoseRouterCheck(
+        online: json['online'] == true,
+        latencyMs: json['latencyMs'] is num
+            ? (json['latencyMs'] as num).toInt()
+            : int.tryParse('${json['latencyMs'] ?? ''}'),
+        cpuLoad: json['cpuLoad'] is num
+            ? (json['cpuLoad'] as num).toInt()
+            : int.tryParse('${json['cpuLoad'] ?? ''}'),
+        freeMemPct: json['freeMemPct'] is num
+            ? (json['freeMemPct'] as num).toInt()
+            : int.tryParse('${json['freeMemPct'] ?? ''}'),
+        uptime: (json['uptime'] ?? '').toString(),
+        boardName: (json['boardName'] ?? '').toString(),
+        error: (json['error'] ?? '').toString(),
+      );
+}
+
+class DiagnosePingCheck {
+  const DiagnosePingCheck({
+    this.checked = false,
+    this.ok = false,
+    this.sent = 0,
+    this.received = 0,
+    this.lossPct = 100,
+    this.avgMs,
+    this.error = '',
+  });
+
+  final bool checked;
+  final bool ok;
+  final int sent;
+  final int received;
+  final int lossPct;
+  final int? avgMs;
+  final String error;
+
+  factory DiagnosePingCheck.fromJson(Map<String, dynamic> json) =>
+      DiagnosePingCheck(
+        checked: json['checked'] == true,
+        ok: json['ok'] == true,
+        sent: json['sent'] is num ? (json['sent'] as num).toInt() : 0,
+        received: json['received'] is num ? (json['received'] as num).toInt() : 0,
+        lossPct: json['lossPct'] is num ? (json['lossPct'] as num).toInt() : 100,
+        avgMs: json['avgMs'] is num
+            ? (json['avgMs'] as num).toInt()
+            : int.tryParse('${json['avgMs'] ?? ''}'),
+        error: (json['error'] ?? '').toString(),
+      );
+}
+
+class DiagnoseNodemcuCheck {
+  const DiagnoseNodemcuCheck({
+    this.checked = false,
+    this.alive = false,
+    this.status = 0,
+    this.latencyMs,
+    this.error = '',
+  });
+
+  final bool checked;
+  final bool alive;
+  final int status;
+  final int? latencyMs;
+  final String error;
+
+  factory DiagnoseNodemcuCheck.fromJson(Map<String, dynamic> json) =>
+      DiagnoseNodemcuCheck(
+        checked: json['checked'] == true,
+        alive: json['alive'] == true,
+        status: json['status'] is num ? (json['status'] as num).toInt() : 0,
+        latencyMs: json['latencyMs'] is num
+            ? (json['latencyMs'] as num).toInt()
+            : int.tryParse('${json['latencyMs'] ?? ''}'),
+        error: (json['error'] ?? '').toString(),
+      );
+}
+
+class DiagnoseHostsCheck {
+  const DiagnoseHostsCheck({
+    this.checked = false,
+    this.subnetBlock = '',
+    this.hostCount = 0,
+    this.activeCount = 0,
+    this.error = '',
+  });
+
+  final bool checked;
+  final String subnetBlock;
+  final int hostCount;
+  final int activeCount;
+  final String error;
+
+  factory DiagnoseHostsCheck.fromJson(Map<String, dynamic> json) =>
+      DiagnoseHostsCheck(
+        checked: json['checked'] == true,
+        subnetBlock: (json['subnetBlock'] ?? '').toString(),
+        hostCount: json['hostCount'] is num ? (json['hostCount'] as num).toInt() : 0,
+        activeCount:
+            json['activeCount'] is num ? (json['activeCount'] as num).toInt() : 0,
+        error: (json['error'] ?? '').toString(),
+      );
+}
+
+class DiagnoseResult {
+  const DiagnoseResult({
+    this.checkedAt = '',
+    this.routerId = '',
+    this.routerLabel = '',
+    this.vendoDeviceId = '',
+    this.vendoName = '',
+    this.vendoIp = '',
+    this.subnetBlock = '',
+    this.severity = 'ok',
+    this.newStatus = 'online',
+    this.statusChanged = false,
+    this.offlineMinutes = 0,
+    this.verdict = '',
+    this.router = const DiagnoseRouterCheck(),
+    this.wan = const DiagnosePingCheck(),
+    this.vendoPing = const DiagnosePingCheck(),
+    this.nodemcu = const DiagnoseNodemcuCheck(),
+    this.hosts = const DiagnoseHostsCheck(),
+  });
+
+  final String checkedAt;
+  final String routerId;
+  final String routerLabel;
+  final String vendoDeviceId;
+  final String vendoName;
+  final String vendoIp;
+  final String subnetBlock;
+  /// 'ok' | 'warn' | 'critical'
+  final String severity;
+  /// 'online' | 'warning' | 'pending' | 'offline' | 'no_internet' | 'router_down'
+  final String newStatus;
+  final bool statusChanged;
+  final int offlineMinutes;
+  final String verdict;
+  final DiagnoseRouterCheck router;
+  final DiagnosePingCheck wan;
+  final DiagnosePingCheck vendoPing;
+  final DiagnoseNodemcuCheck nodemcu;
+  final DiagnoseHostsCheck hosts;
+
+  factory DiagnoseResult.fromJson(Map<String, dynamic> json) => DiagnoseResult(
+        checkedAt: (json['checkedAt'] ?? '').toString(),
+        routerId: (json['routerId'] ?? '').toString(),
+        routerLabel: (json['routerLabel'] ?? '').toString(),
+        vendoDeviceId: (json['vendoDeviceId'] ?? '').toString(),
+        vendoName: (json['vendoName'] ?? '').toString(),
+        vendoIp: (json['vendoIp'] ?? '').toString(),
+        subnetBlock: (json['subnetBlock'] ?? '').toString(),
+        severity: (json['severity'] ?? 'ok').toString(),
+        newStatus: (json['newStatus'] ?? 'online').toString(),
+        statusChanged: json['statusChanged'] == true,
+        offlineMinutes: json['offlineMinutes'] is num
+            ? (json['offlineMinutes'] as num).toInt()
+            : 0,
+        verdict: (json['verdict'] ?? '').toString(),
+        router: json['router'] is Map
+            ? DiagnoseRouterCheck.fromJson(Map<String, dynamic>.from(json['router'] as Map))
+            : const DiagnoseRouterCheck(),
+        wan: json['wan'] is Map
+            ? DiagnosePingCheck.fromJson(Map<String, dynamic>.from(json['wan'] as Map))
+            : const DiagnosePingCheck(),
+        vendoPing: json['vendoPing'] is Map
+            ? DiagnosePingCheck.fromJson(Map<String, dynamic>.from(json['vendoPing'] as Map))
+            : const DiagnosePingCheck(),
+        nodemcu: json['nodemcu'] is Map
+            ? DiagnoseNodemcuCheck.fromJson(Map<String, dynamic>.from(json['nodemcu'] as Map))
+            : const DiagnoseNodemcuCheck(),
+        hosts: json['hosts'] is Map
+            ? DiagnoseHostsCheck.fromJson(Map<String, dynamic>.from(json['hosts'] as Map))
+            : const DiagnoseHostsCheck(),
+      );
+}
+
 NetMapBreakReport buildNetMapTopology({
   required List<NetMapNode> nodes,
   required Map<String, String> links,
@@ -595,6 +857,7 @@ NetMapBreakReport buildNetMapTopology({
   required List<ScheduleTask> tasks,
   List<NetMapOfflineDevice> offlineDevices = const [],
   List<NetMapOfflineDevice> pendingDevices = const [],
+  Map<String, DiagnoseResult> diagnosedByDeviceId = const {},
 }) {
   final offById = <String, NetMapOfflineDevice>{};
   for (final d in offlineDevices) {
@@ -605,6 +868,34 @@ NetMapBreakReport buildNetMapTopology({
     if (d.id.isNotEmpty) pendById[d.id] = d;
   }
 
+  ({bool offline, bool warning, int minutes}) resolveStatus(
+    String devId,
+    String routerId,
+  ) {
+    final diag = (devId.isNotEmpty ? diagnosedByDeviceId[devId] : null) ??
+        (devId.isEmpty && routerId.isNotEmpty
+            ? diagnosedByDeviceId['router:$routerId']
+            : null);
+    if (diag != null) {
+      switch (diag.newStatus) {
+        case 'online':
+          return (offline: false, warning: false, minutes: 0);
+        case 'warning':
+        case 'pending':
+          return (offline: false, warning: true, minutes: diag.offlineMinutes);
+        default:
+          return (offline: true, warning: false, minutes: diag.offlineMinutes);
+      }
+    }
+    final offRec = devId.isNotEmpty ? offById[devId] : null;
+    final pendRec = (offRec == null && devId.isNotEmpty) ? pendById[devId] : null;
+    return (
+      offline: offRec != null,
+      warning: pendRec != null,
+      minutes: offRec?.minutes ?? pendRec?.minutes ?? 0,
+    );
+  }
+
   final pins = <String, NetMapPin>{};
 
   for (final n in nodes) {
@@ -612,8 +903,7 @@ NetMapBreakReport buildNetMapTopology({
     final key = 'n:${n.id}';
     final kind = n.type == 'vendo' ? 'piso' : n.type;
     final devId = n.vendoDeviceId.trim();
-    final offRec = devId.isNotEmpty ? offById[devId] : null;
-    final pendRec = (offRec == null && devId.isNotEmpty) ? pendById[devId] : null;
+    final st = resolveStatus(devId, n.routerId);
     pins[key] = NetMapPin(
       key: key,
       name: n.name.isNotEmpty ? n.name : n.id,
@@ -624,9 +914,9 @@ NetMapBreakReport buildNetMapTopology({
       vendoDeviceId: devId,
       switchKind: n.switchKind,
       note: n.note,
-      offline: offRec != null,
-      warning: pendRec != null,
-      offlineMinutes: offRec?.minutes ?? pendRec?.minutes ?? 0,
+      offline: st.offline,
+      warning: st.warning,
+      offlineMinutes: st.minutes,
       node: n,
     );
   }
@@ -636,8 +926,7 @@ NetMapBreakReport buildNetMapTopology({
     if (c == null) continue;
     final key = 'c:${v.username}';
     final devId = v.linkRef.trim();
-    final offRec = devId.isNotEmpty ? offById[devId] : null;
-    final pendRec = (offRec == null && devId.isNotEmpty) ? pendById[devId] : null;
+    final st = resolveStatus(devId, v.routerId);
     pins[key] = NetMapPin(
       key: key,
       name: v.displayName,
@@ -646,9 +935,9 @@ NetMapBreakReport buildNetMapTopology({
       point: c.toLatLng(),
       routerId: v.routerId,
       vendoDeviceId: devId,
-      offline: offRec != null,
-      warning: pendRec != null,
-      offlineMinutes: offRec?.minutes ?? pendRec?.minutes ?? 0,
+      offline: st.offline,
+      warning: st.warning,
+      offlineMinutes: st.minutes,
       vendo: v,
     );
   }
