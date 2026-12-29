@@ -218,6 +218,8 @@ function createHarness() {
   return {
     users,
     staffPay,
+    kv,
+    support,
     advanceMs: (ms) => { clock += ms; },
     call,
   };
@@ -369,4 +371,70 @@ test('X-Router-Id resolves authorized router and returns 403 for unauthorized/cr
 
   const forbiddenStaff = await h.call('GET', '/api/status', { token: s1Tok, headers: { 'x-router-id': 'r2' } });
   assert.equal(forbiddenStaff.status, 403);
+});
+
+test('buildCoordResolver resolves vendo & PPPoE coords from Netmap with fallback', () => {
+  const h = createHarness();
+  h.kv.set('netmap-nodes', {
+    admin: {
+      nodes: [
+        { id: 'n-vendo', type: 'vendo', routerId: 'r1', vendoDeviceId: 'jf_1', lat: 13.63, lng: 123.51 },
+        { id: 'n-main', type: 'main', hasVendo: true, routerId: 'r1', vendoDeviceId: 'jf_main', lat: 13.64, lng: 123.52 },
+        { id: 'n-piso', type: 'piso', routerId: 'r1', vendoDeviceId: 'jf_1', lat: 13.99, lng: 123.99 },
+        { id: 'n-pppoe', type: 'pppoe', routerId: 'r1', pppoeName: 'juan_pppoe', lat: 13.65, lng: 123.53 },
+      ],
+    },
+  });
+
+  const resolve = h.support.buildCoordResolver('admin');
+
+  // Blank customer.mapCoord matching non-piso vendo node (prefers non-piso over piso)
+  assert.equal(
+    resolve({ customerType: 'vendo', routerId: 'r1', linkRef: 'jf_1', mapCoord: '' }),
+    '13.63,123.51'
+  );
+  // Stale customer.mapCoord overridden by Netmap node (Railey scenario)
+  assert.equal(
+    resolve({ customerType: 'vendo', routerId: 'r1', linkRef: 'jf_main', mapCoord: '13.41,123.45' }),
+    '13.64,123.52'
+  );
+  // Unmatched vendo falls back to customer.mapCoord (calupit scenario)
+  assert.equal(
+    resolve({ customerType: 'vendo', routerId: 'r2', linkRef: 'jf_none', mapCoord: '13.659455,123.49889' }),
+    '13.659455,123.49889'
+  );
+  // PPPoE matches pppoeName
+  assert.equal(
+    resolve({ customerType: 'pppoe', routerId: 'r1', linkRef: 'juan_pppoe', mapCoord: '' }),
+    '13.65,123.53'
+  );
+});
+
+test('POST coord syncs to matching Netmap node without duplicating blank customer.mapCoord', async () => {
+  const h = createHarness();
+  const s1Tok = (await h.call('POST', '/api/isp-app/login', { body: { username: 'staff1', password: 'staff1' } })).body.data.token;
+
+  h.users.find((u) => u.username === 'vendo1').linkRef = 'jf_sync';
+  h.users.find((u) => u.username === 'vendo1').mapCoord = '';
+  h.kv.set('netmap-nodes', {
+    admin: {
+      nodes: [
+        { id: 'n-sync', type: 'vendo', routerId: 'r1', vendoDeviceId: 'jf_sync', lat: 13.60, lng: 123.50 },
+      ],
+    },
+  });
+
+  const res = await h.call('POST', '/api/isp-app/customers/vendo1/coord', {
+    token: s1Tok,
+    body: { mapCoord: '13.612345,123.512345' },
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.syncedNetmap, true);
+  assert.equal(res.body.data.mapCoord, '13.612345,123.512345');
+
+  const node = h.kv.get('netmap-nodes').admin.nodes[0];
+  assert.equal(node.lat, 13.612345);
+  assert.equal(node.lng, 123.512345);
+  // Keeps customer.mapCoord blank so Web Dashboard Netmap does not duplicate pins.
+  assert.equal(h.users.find((u) => u.username === 'vendo1').mapCoord, '');
 });

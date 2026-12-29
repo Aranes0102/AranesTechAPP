@@ -11,6 +11,7 @@ const GPS_PERSIST_INTERVAL_MS = 60 * 1000;
 const MAX_ROUTE_POINTS = 120;
 const KV_REVOCATIONS_KEY = 'isp-app-revocations';
 const KV_GPS_KEY = 'isp-staff-gps';
+const KV_NETMAP_KEY = 'netmap-nodes';
 
 function toBase64Url(input) {
   return Buffer.from(input)
@@ -118,6 +119,41 @@ function isFiniteCoord(lat, lng) {
     nLng >= -180 &&
     nLng <= 180
   );
+}
+
+function getOwnerNetmapNodes(netmapAll, owner) {
+  if (!netmapAll || !owner) return [];
+  const raw = netmapAll[owner];
+  if (Array.isArray(raw)) return raw;
+  return (raw && Array.isArray(raw.nodes)) ? raw.nodes : [];
+}
+
+function findNetmapNodeForCustomer(nodes, customer, { allowPiso = true } = {}) {
+  if (!Array.isArray(nodes) || !customer) return null;
+  const linkRef = String(customer.linkRef || '').trim();
+  if (!linkRef) return null;
+  const routerId = String(customer.routerId || '').trim();
+  const valid = nodes.filter((n) => n && isFiniteCoord(n.lat, n.lng));
+
+  if (customer.customerType === 'vendo') {
+    return (
+      valid.find((n) => n.type !== 'piso' && String(n.routerId || '').trim() === routerId && String(n.vendoDeviceId || '').trim() === linkRef) ||
+      valid.find((n) => n.type !== 'piso' && String(n.vendoDeviceId || '').trim() === linkRef) ||
+      (allowPiso ? valid.find((n) => String(n.routerId || '').trim() === routerId && String(n.vendoDeviceId || '').trim() === linkRef) : null) ||
+      (allowPiso ? valid.find((n) => String(n.vendoDeviceId || '').trim() === linkRef) : null) ||
+      null
+    );
+  }
+
+  if (customer.customerType === 'pppoe') {
+    return (
+      valid.find((n) => n.type === 'pppoe' && String(n.routerId || '').trim() === routerId && String(n.pppoeName || '').trim() === linkRef) ||
+      valid.find((n) => n.type === 'pppoe' && String(n.pppoeName || '').trim() === linkRef) ||
+      null
+    );
+  }
+
+  return null;
 }
 
 function createIspAppSupport(opts) {
@@ -503,6 +539,28 @@ function createIspAppSupport(opts) {
       if (typeof routerAllowed === 'function' && !routerAllowed(req, c.routerId)) {
         return res.status(403).json({ success: false, error: 'Walang pahintulot sa router ng customer na ito.' });
       }
+      if (parsed.value) {
+        const netmapAll = dbStore.loadJSON(KV_NETMAP_KEY, {});
+        const nodes = getOwnerNetmapNodes(netmapAll, owner);
+        const matchedNode = findNetmapNodeForCustomer(nodes, c, { allowPiso: false });
+        if (matchedNode) {
+          const [latStr, lngStr] = parsed.value.split(',');
+          matchedNode.lat = Number(latStr);
+          matchedNode.lng = Number(lngStr);
+          matchedNode.updatedAt = new Date(now()).toISOString();
+          dbStore.saveJSON(KV_NETMAP_KEY, netmapAll);
+          // Avoid duplicating pins on Web Dashboard Netmap when customer.mapCoord was blank.
+          if (String(c.mapCoord || '').trim()) {
+            c.mapCoord = parsed.value;
+            saveUsers(users);
+          }
+          return res.json({
+            success: true,
+            error: '',
+            data: { username: c.username, mapCoord: parsed.value, syncedNetmap: true },
+          });
+        }
+      }
       c.mapCoord = parsed.value;
       saveUsers(users);
       return res.json({
@@ -537,6 +595,16 @@ function createIspAppSupport(opts) {
     });
   }
 
+  function buildCoordResolver(owner) {
+    const netmapAll = dbStore.loadJSON(KV_NETMAP_KEY, {});
+    const nodes = getOwnerNetmapNodes(netmapAll, owner);
+    return (customer) => {
+      const matched = findNetmapNodeForCustomer(nodes, customer, { allowPiso: true });
+      if (matched) return `${Number(matched.lat)},${Number(matched.lng)}`;
+      return String((customer && customer.mapCoord) || '').trim();
+    };
+  }
+
   function resolveHeaderRouter(req) {
     if (!req || !req.ispAppUser) return { forbidden: false, router: null };
     const raw = req.headers && req.headers['x-router-id'];
@@ -551,6 +619,7 @@ function createIspAppSupport(opts) {
   return {
     authMiddleware,
     resolveHeaderRouter,
+    buildCoordResolver,
     registerRoutes,
     // exposed for unit tests
     _internals: { verifyToken, issueTokenForUser, parseStrictCoord, sanitizeRoutePoints },
@@ -562,4 +631,5 @@ module.exports = {
   parseStrictCoord,
   sanitizeRoutePoints,
   hasAnyPrivilege,
+  findNetmapNodeForCustomer,
 };
