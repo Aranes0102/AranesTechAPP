@@ -16,6 +16,7 @@ const {
 } = require('./public/pisowifi-config-editor.js');
 const {
   SHOP_WIDGET_MARKER,
+  buildPortalShopWidgetSnippet,
   patchPortalHtmlWithShopWidget,
 } = require('./portal-shop-widget.js');
 
@@ -312,4 +313,11 @@ test('patchPortalHtmlWithShopWidget inserts right after btn-group and is idempot
 
   const twice = patchPortalHtmlWithShopWidget(once);
   assert.equal(twice.split(SHOP_WIDGET_MARKER).length - 1, 1);
+
+  const snippet = buildPortalShopWidgetSnippet();
+  assert.ok(snippet.includes('.vs-grid'));
+  assert.ok(snippet.includes('.vs-img'));
+  assert.ok(snippet.includes('safeImgSrc'));
+  assert.ok(snippet.includes('image_url'));
+  assert.ok(snippet.includes('logo_url'));
 });
