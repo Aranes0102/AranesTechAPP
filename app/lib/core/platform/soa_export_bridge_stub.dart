@@ -6,3 +6,5 @@ Future<bool> exportSoaBytesWeb({
   required String mimeType,
 }) async =>
     false;
+
+Future<String?> pickSoaLogoDataUrlWeb() async => null;

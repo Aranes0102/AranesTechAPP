@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -268,6 +270,31 @@ class _SoaSettingsScreenState extends ConsumerState<SoaSettingsScreen> {
     }
   }
 
+  Future<void> _pickLogo() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final dataUrl =
+          await ref.read(soaSettingsControllerProvider.notifier).pickLogoDataUrl();
+      if (!mounted || dataUrl == null || dataUrl.isEmpty) return;
+      setState(() => _draft = _draft.copyWith(logoDataUrl: dataUrl));
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Napili ang logo! Pindutin ang Save SOA Settings.')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
+  Uint8List? _decodeLogoBytes(String dataUrl) {
+    final idx = dataUrl.indexOf(',');
+    if (idx < 0 || idx + 1 >= dataUrl.length) return null;
+    try {
+      return base64Decode(dataUrl.substring(idx + 1));
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final st = ref.watch(soaSettingsControllerProvider);
@@ -334,6 +361,52 @@ class _SoaSettingsScreenState extends ConsumerState<SoaSettingsScreen> {
                             border: OutlineInputBorder(),
                             isDense: true,
                           ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            if (_draft.logoDataUrl.isNotEmpty) ...[
+                              Builder(builder: (_) {
+                                final bytes = _decodeLogoBytes(_draft.logoDataUrl);
+                                if (bytes == null) return const SizedBox.shrink();
+                                return Padding(
+                                  padding: const EdgeInsets.only(right: 10),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.memory(
+                                      bytes,
+                                      width: 48,
+                                      height: 48,
+                                      fit: BoxFit.contain,
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ],
+                            Expanded(
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  OutlinedButton.icon(
+                                    onPressed: canEdit ? _pickLogo : null,
+                                    icon: const Icon(Icons.image_outlined, size: 18),
+                                    label: const Text('Upload Logo'),
+                                  ),
+                                  if (_draft.logoDataUrl.isNotEmpty)
+                                    TextButton(
+                                      onPressed: canEdit
+                                          ? () => setState(
+                                                () => _draft =
+                                                    _draft.copyWith(logoDataUrl: ''),
+                                              )
+                                          : null,
+                                      child: const Text('Remove'),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 10),
                         TextField(

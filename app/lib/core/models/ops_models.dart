@@ -414,3 +414,109 @@ class CoinBoardSnapshot {
     );
   }
 }
+
+class StaffMember {
+  const StaffMember({
+    required this.id,
+    required this.username,
+    this.fullName = '',
+    this.staffRole = 'service-crew',
+    this.status = 'active',
+  });
+
+  factory StaffMember.fromJson(Map<String, dynamic> json) => StaffMember(
+        id: (json['id'] ?? json['username'] ?? '').toString(),
+        username: (json['username'] ?? '').toString(),
+        fullName: (json['fullName'] ?? '').toString(),
+        staffRole: (json['staffRole'] ?? 'service-crew').toString(),
+        status: (json['status'] ?? 'active').toString(),
+      );
+
+  final String id;
+  final String username;
+  final String fullName;
+  final String staffRole;
+  final String status;
+
+  String get displayName =>
+      fullName.trim().isNotEmpty ? '${fullName.trim()} (@$username)' : username;
+}
+
+class AdminQrPayment {
+  const AdminQrPayment({
+    required this.id,
+    required this.username,
+    this.userFullName = '',
+    this.userEmail = '',
+    this.purpose = '',
+    this.label = '',
+    this.expectedAmount = 0,
+    this.status = 'pending_verification',
+    this.audited = false,
+    this.refNo = '',
+    this.extractedRefNo = '',
+    this.mismatchReason = '',
+    this.hasReceipt = false,
+    this.createdAt = '',
+    this.accessGranted = false,
+    this.revokeReason = '',
+    this.userFlagged = false,
+  });
+
+  factory AdminQrPayment.fromJson(Map<String, dynamic> json) => AdminQrPayment(
+        id: (json['id'] ?? '').toString(),
+        username: (json['username'] ?? '').toString(),
+        userFullName: (json['userFullName'] ?? '').toString(),
+        userEmail: (json['userEmail'] ?? '').toString(),
+        purpose: (json['purpose'] ?? '').toString(),
+        label: (json['label'] ?? '').toString(),
+        expectedAmount: _asDouble(json['expectedAmount']),
+        status: (json['status'] ?? 'pending_verification').toString(),
+        audited: json['audited'] == true,
+        refNo: (json['refNo'] ?? '').toString(),
+        extractedRefNo: (json['extractedRefNo'] ?? '').toString(),
+        mismatchReason: (json['mismatchReason'] ?? '').toString(),
+        hasReceipt: json['hasReceipt'] == true,
+        createdAt: (json['createdAt'] ?? '').toString(),
+        accessGranted: json['accessGranted'] == true,
+        revokeReason: (json['revokeReason'] ?? '').toString(),
+        userFlagged: json['userFlagged'] == true,
+      );
+
+  final String id;
+  final String username;
+  final String userFullName;
+  final String userEmail;
+  final String purpose;
+  final String label;
+  final double expectedAmount;
+  final String status;
+  final bool audited;
+  final String refNo;
+  final String extractedRefNo;
+  final String mismatchReason;
+  final bool hasReceipt;
+  final String createdAt;
+  final bool accessGranted;
+  final String revokeReason;
+  final bool userFlagged;
+
+  bool get isPending => status == 'pending_verification';
+  bool get isVpnTopup => purpose == 'vpn_topup';
+  String get displayName =>
+      userFullName.trim().isNotEmpty ? userFullName.trim() : username;
+  String get purposeLabel {
+    switch (purpose) {
+      case 'vpn_topup':
+        return 'VPN TOP-UP';
+      case 'customer_bill':
+        return 'CUSTOMER BILL';
+      case 'shop_wallet_topup':
+        return 'SHOP WALLET';
+      case 'suki_topup':
+        return 'SUKI WALLET';
+      default:
+        return purpose.replaceAll('_', ' ').toUpperCase();
+    }
+  }
+}

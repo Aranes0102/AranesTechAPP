@@ -14,6 +14,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -29,9 +30,79 @@ class ThermalPrinterHelper(private val activity: Activity) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingPermAction: (() -> Unit)? = null
     private var pendingPermResult: MethodChannel.Result? = null
+    private var pendingLogoResult: MethodChannel.Result? = null
 
     companion object {
         const val REQ_BT_CONNECT = 7421
+        const val REQ_PICK_LOGO = 7422
+    }
+
+    fun pickLogoImage(result: MethodChannel.Result) {
+        pendingLogoResult = result
+        try {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(Intent.createChooser(intent, "Select SOA Logo"), REQ_PICK_LOGO)
+        } catch (e: Exception) {
+            pendingLogoResult = null
+            result.error("PICK_FAILED", e.message ?: "Hindi mabuksan ang gallery.", null)
+        }
+    }
+
+    fun handleActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != REQ_PICK_LOGO) return false
+        val res = pendingLogoResult
+        pendingLogoResult = null
+        if (res == null) return true
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            res.success(null)
+            return true
+        }
+        executor.execute {
+            try {
+                val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("Hindi mabasa ang napiling image.")
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    ?: throw IllegalStateException("Invalid na image file.")
+                val maxSide = 256
+                val w = decoded.width
+                val h = decoded.height
+                val scale = if (w > h) maxSide.toFloat() / w else maxSide.toFloat() / h
+                val scaled = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        decoded,
+                        (w * scale).toInt().coerceAtLeast(1),
+                        (h * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    decoded
+                }
+                val pngOut = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.PNG, 95, pngOut)
+                var finalBytes = pngOut.toByteArray()
+                var mime = "image/png"
+                if (finalBytes.size > 160 * 1024) {
+                    val jpgOut = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 85, jpgOut)
+                    finalBytes = jpgOut.toByteArray()
+                    mime = "image/jpeg"
+                }
+                if (scaled != decoded) scaled.recycle()
+                decoded.recycle()
+                val b64 = Base64.encodeToString(finalBytes, Base64.NO_WRAP)
+                mainHandler.post { res.success("data:$mime;base64,$b64") }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    res.error("LOGO_ERROR", e.message ?: "Hindi ma-process ang logo.", null)
+                }
+            }
+        }
+        return true
     }
 
     fun handleRequestPermissionsResult(requestCode: Int, grantResults: IntArray): Boolean {

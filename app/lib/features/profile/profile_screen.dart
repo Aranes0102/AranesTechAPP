@@ -4,8 +4,10 @@ import '../../core/update/app_update_service.dart';
 import '../auth/auth_controller.dart';
 import '../customers/customers_screen.dart';
 import '../map/map_controller.dart';
+import '../ops/assign_job_sheet.dart';
 import '../ops/payments_controller.dart';
 import '../ops/payments_screen.dart';
+import '../ops/qr_payments_screen.dart';
 import '../ops/sales_screen.dart';
 import '../ops/staff_pay_screen.dart';
 import '../ops/tickets_controller.dart';
@@ -306,6 +308,37 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                     ),
                   ],
+                  if (user.isSuperAdmin)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.qr_code_scanner),
+                      title: const Text('VPN / QR Approvals (Super-Admin)'),
+                      subtitle: const Text('Approve/reject VPN top-ups & QR receipts'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const QrPaymentsScreen(),
+                        ),
+                      ),
+                    ),
+                  if (user.isAdmin)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.assignment_ind_outlined),
+                      title: const Text('Assign Job / Dispatch Staff'),
+                      subtitle: const Text('Create install/repair job & notify staff'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        final ok = await showAssignJobSheet(context, ref);
+                        if (ok == true && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Job dispatched to staff schedule!'),
+                            ),
+                          );
+                        }
+                      },
+                    ),
                   if (user.isAdmin)
                     ListTile(
                       contentPadding: EdgeInsets.zero,

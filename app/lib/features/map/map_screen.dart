@@ -9,6 +9,7 @@ import '../../core/config.dart';
 import '../../core/models/map_models.dart';
 import '../../core/platform/external_nav.dart';
 import '../auth/auth_controller.dart';
+import '../ops/assign_job_sheet.dart';
 import '../soa/cash_receipt_sheet.dart';
 import 'map_controller.dart';
 import 'map_state.dart';
@@ -1067,6 +1068,15 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         activeFilter: state.filter,
         onFilterChanged: ctrl.setFilter,
         canPinGps: user.canPinGps && !state.offlineMode,
+        onAssignJob: user.isAdmin
+            ? () async {
+                Navigator.pop(context);
+                final ok = await showAssignJobSheet(context, ref);
+                if (ok == true && mounted) {
+                  await ref.read(mapControllerProvider.notifier).loadAll();
+                }
+              }
+            : null,
         onSelectTarget: (t) {
           if (t.hasCoord) {
             _mapCtrl.move(t.coord!.toLatLng(), 15);

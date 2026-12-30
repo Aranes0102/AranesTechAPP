@@ -19,6 +19,7 @@ class IspUser {
   final List<String> privileges;
   final List<String> routerPrivileges;
 
+  bool get isSuperAdmin => role == 'super-admin';
   bool get isAdmin => role == 'admin' || role == 'super-admin';
   bool get isStaff => role == 'staff';
 

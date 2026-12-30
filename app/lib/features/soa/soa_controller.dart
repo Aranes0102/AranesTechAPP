@@ -95,6 +95,8 @@ class SoaSettingsController extends Notifier<SoaSettingsState> {
   Future<List<PairedBluetoothPrinter>> getPairedPrinters() =>
       _printer.getPairedPrinters();
 
+  Future<String?> pickLogoDataUrl() => _printer.pickLogoDataUrl();
+
   Future<void> sendTestEmail({
     required String email,
     required String serviceType,

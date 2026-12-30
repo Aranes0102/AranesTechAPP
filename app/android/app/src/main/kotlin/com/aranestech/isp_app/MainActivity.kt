@@ -120,6 +120,7 @@ class MainActivity : FlutterActivity() {
                             printerHelper.shareFileBytes(bytes, fileName, mimeType, title, result)
                         }
                     }
+                    "pickLogoImage" -> printerHelper.pickLogoImage(result)
                     else -> result.notImplemented()
                 }
             }
@@ -136,6 +137,17 @@ class MainActivity : FlutterActivity() {
             return
         }
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (::printerHelper.isInitialized &&
+            printerHelper.handleActivityResult(requestCode, resultCode, data)
+        ) {
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onNewIntent(intent: Intent) {

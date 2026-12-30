@@ -1184,6 +1184,7 @@ class IspApi {
     required String unit,
     String note = '',
     String? at,
+    bool done = false,
   }) async {
     try {
       final res = await _dio.post<Map<String, dynamic>>(
@@ -1194,12 +1195,134 @@ class IspApi {
           'unit': unit,
           if (note.trim().isNotEmpty) 'note': note.trim(),
           if (at != null && at.trim().isNotEmpty) 'at': at.trim(),
+          if (done) 'done': true,
         },
         options: _authOptions(),
       );
       final body = res.data ?? const {};
       if (body['success'] != true) {
         throw IspApiException((body['error'] ?? 'Hindi ma-save ang trabaho.').toString());
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<StaffMember>> getStaffList() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/staff',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang listahan ng staff.').toString(),
+        );
+      }
+      final list = body['data'];
+      if (list is! List) return const [];
+      return list
+          .whereType<Map>()
+          .map((m) => StaffMember.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  // ===== SUPER-ADMIN QR / VPN PAYMENT APPROVALS =====
+
+  Future<({List<AdminQrPayment> items, Map<String, int> counts})>
+      getAdminQrPayments({String filter = 'needs_action'}) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/admin/payments',
+        queryParameters: {'filter': filter},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang QR/VPN payments.').toString(),
+        );
+      }
+      final data = Map<String, dynamic>.from(body['data'] as Map);
+      final rawItems = data['items'];
+      final items = rawItems is List
+          ? rawItems
+              .whereType<Map>()
+              .map((m) => AdminQrPayment.fromJson(Map<String, dynamic>.from(m)))
+              .toList()
+          : const <AdminQrPayment>[];
+      final counts = <String, int>{};
+      if (data['counts'] is Map) {
+        (data['counts'] as Map).forEach((k, v) {
+          counts[k.toString()] = v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+        });
+      }
+      return (items: items, counts: counts);
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<Uint8List> fetchQrPaymentReceiptBytes(String orderId) =>
+      _fetchBytes('/api/admin/payments/${Uri.encodeComponent(orderId)}/receipt');
+
+  Future<void> approveQrPayment({
+    required String orderId,
+    required String refNo,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/admin/payments/${Uri.encodeComponent(orderId)}/approve',
+        data: {'refNo': refNo.trim()},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-approve ang bayad.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> rejectQrPayment({
+    required String orderId,
+    required String reason,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/admin/payments/${Uri.encodeComponent(orderId)}/reject',
+        data: {'reason': reason.trim()},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-reject ang bayad.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> auditQrPayment(String orderId) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/admin/payments/${Uri.encodeComponent(orderId)}/audit',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-mark na audited.').toString(),
+        );
       }
     } on DioException catch (e) {
       _handleDioError(e);

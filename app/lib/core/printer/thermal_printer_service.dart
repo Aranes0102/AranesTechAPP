@@ -108,6 +108,13 @@ class ThermalPrinterService {
     });
     return ok ?? false;
   }
+
+  Future<String?> pickLogoDataUrl() async {
+    if (kIsWeb) {
+      return pickSoaLogoDataUrlWeb();
+    }
+    return _printerChannel.invokeMethod<String>('pickLogoImage');
+  }
 }
 
 final thermalPrinterServiceProvider = Provider<ThermalPrinterService>(

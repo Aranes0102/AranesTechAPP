@@ -1,9 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/api/isp_api.dart';
-import '../../core/models/map_models.dart';
 import '../../core/models/ops_models.dart';
 import '../auth/auth_controller.dart';
+import 'assign_job_sheet.dart';
 import 'staff_pay_controller.dart';
 
 class StaffPayScreen extends ConsumerStatefulWidget {
@@ -59,118 +59,18 @@ class _StaffPayScreenState extends ConsumerState<StaffPayScreen> {
   }
 
   Future<void> _openAddJobDialog(StaffPaySnapshot? snap) async {
-    final user = ref.read(currentUserProvider);
-    if (user == null) return;
-    final staffOptions = (snap?.rows ?? const <StaffPayRow>[])
+    final fallbackStaff = (snap?.rows ?? const <StaffPayRow>[])
         .map((r) => r.username)
         .toList();
-    String selectedStaff = user.isAdmin
-        ? (staffOptions.isNotEmpty ? staffOptions.first : user.username)
-        : user.username;
-    String kind = 'install';
-    final unitCtrl = TextEditingController();
-    final noteCtrl = TextEditingController();
-    final dateYmd = todayManilaYmd();
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dlgCtx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('Add Field Job'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (user.isAdmin && staffOptions.isNotEmpty) ...[
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedStaff,
-                    decoration: const InputDecoration(
-                      labelText: 'Staff',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    items: staffOptions
-                        .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setDlg(() => selectedStaff = v);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                DropdownButtonFormField<String>(
-                  initialValue: kind,
-                  decoration: const InputDecoration(
-                    labelText: 'Type',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'install', child: Text('Install')),
-                    DropdownMenuItem(value: 'repair', child: Text('Repair')),
-                    DropdownMenuItem(value: 'backjob', child: Text('Backjob')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) setDlg(() => kind = v);
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: unitCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Unit / Customer',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: noteCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Notes (optional)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dlgCtx, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (unitCtrl.text.trim().isEmpty) return;
-                Navigator.pop(dlgCtx, true);
-              },
-              child: const Text('Save Job'),
-            ),
-          ],
-        ),
-      ),
+    final saved = await showAssignJobSheet(
+      context,
+      ref,
+      fallbackStaff: fallbackStaff,
     );
-    final unit = unitCtrl.text.trim();
-    final note = noteCtrl.text.trim();
-    unitCtrl.dispose();
-    noteCtrl.dispose();
-
-    if (saved != true || unit.isEmpty || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await ref.read(staffPayControllerProvider.notifier).createJob(
-            staff: selectedStaff,
-            kind: kind,
-            unit: unit,
-            note: note,
-            at: dateYmd,
-          );
-      messenger.showSnackBar(const SnackBar(content: Text('Job added to Schedule!')));
-    } on IspApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Job added to Schedule!')),
+      );
     }
   }
 

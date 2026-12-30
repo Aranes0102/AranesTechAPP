@@ -72,6 +72,7 @@ class TaskListSheet extends StatefulWidget {
     required this.onNavigateTarget,
     required this.onPinTargetGps,
     required this.canPinGps,
+    this.onAssignJob,
     this.todayYmd,
     super.key,
   });
@@ -83,6 +84,7 @@ class TaskListSheet extends StatefulWidget {
   final ValueChanged<MapTarget> onNavigateTarget;
   final ValueChanged<MapTarget> onPinTargetGps;
   final bool canPinGps;
+  final VoidCallback? onAssignJob;
   final String? todayYmd;
 
   @override
@@ -176,15 +178,29 @@ class _TaskListSheetState extends State<TaskListSheet> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                  controller: _searchCtrl,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    hintText: 'Hanapin ang vendo, trabaho, o customer...',
-                    prefixIcon: Icon(Icons.search),
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (_) => setState(() {}),
+                        decoration: const InputDecoration(
+                          hintText: 'Hanapin ang vendo, trabaho, o customer...',
+                          prefixIcon: Icon(Icons.search),
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    if (widget.onAssignJob != null) ...[
+                      const SizedBox(width: 8),
+                      FilledButton.tonalIcon(
+                        onPressed: widget.onAssignJob,
+                        icon: const Icon(Icons.add_task, size: 18),
+                        label: const Text('Assign'),
+                      ),
+                    ],
+                  ],
                 ),
                 const SizedBox(height: 8),
                 SingleChildScrollView(

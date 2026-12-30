@@ -13,3 +13,5 @@ Future<bool> exportSoaBytesWeb({
       fileName: fileName,
       mimeType: mimeType,
     );
+
+Future<String?> pickSoaLogoDataUrlWeb() => impl.pickSoaLogoDataUrlWeb();
