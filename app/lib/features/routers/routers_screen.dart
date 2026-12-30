@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/api/isp_api.dart';
 import '../../core/models/isp_dashboard_models.dart';
+import '../auth/auth_controller.dart';
+import '../vouchers/voucher_generator_screen.dart';
 import 'routers_controller.dart';
 
 class RoutersScreen extends ConsumerStatefulWidget {
@@ -22,10 +25,258 @@ class _RoutersScreenState extends ConsumerState<RoutersScreen> {
     });
   }
 
+  Future<void> _showRouterFormSheet({SavedRouter? existing}) async {
+    final labelCtrl = TextEditingController(text: existing?.label ?? '');
+    final hostCtrl = TextEditingController(text: existing?.host ?? '');
+    final portCtrl = TextEditingController(text: '${existing?.port ?? 8728}');
+    final userCtrl = TextEditingController(text: existing?.user ?? '');
+    final passCtrl = TextEditingController(text: existing?.password ?? '');
+    var obscure = true;
+    var saving = false;
+    String? formError;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            16,
+            16,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  existing == null ? 'Add MikroTik Router' : 'Edit MikroTik Router',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: labelCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Label / Site Name',
+                    hintText: 'Main Branch',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: TextField(
+                        controller: hostCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Host / IP',
+                          hintText: '192.168.88.1',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 1,
+                      child: TextField(
+                        controller: portCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Port',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: userCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'API Username',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passCtrl,
+                  obscureText: obscure,
+                  decoration: InputDecoration(
+                    labelText: 'API Password',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscure ? Icons.visibility : Icons.visibility_off,
+                      ),
+                      onPressed: () =>
+                          setSheetState(() => obscure = !obscure),
+                    ),
+                  ),
+                ),
+                if (formError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    formError!,
+                    style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          final host = hostCtrl.text.trim();
+                          final user = userCtrl.text.trim();
+                          final pass = passCtrl.text;
+                          final port = int.tryParse(portCtrl.text.trim()) ?? 0;
+                          if (host.isEmpty) {
+                            setSheetState(
+                              () => formError = 'Kailangan ng Host / IP.',
+                            );
+                            return;
+                          }
+                          if (port < 1 || port > 65535) {
+                            setSheetState(
+                              () => formError = 'Invalid na port (1–65535).',
+                            );
+                            return;
+                          }
+                          if (user.isEmpty) {
+                            setSheetState(
+                              () => formError = 'Kailangan ng username.',
+                            );
+                            return;
+                          }
+                          if (pass.isEmpty) {
+                            setSheetState(
+                              () => formError = 'Kailangan ng password.',
+                            );
+                            return;
+                          }
+                          setSheetState(() {
+                            saving = true;
+                            formError = null;
+                          });
+                          final messenger = ScaffoldMessenger.of(context);
+                          try {
+                            await ref
+                                .read(routersControllerProvider.notifier)
+                                .saveRouter(
+                                  label: labelCtrl.text.trim(),
+                                  host: host,
+                                  port: port,
+                                  user: user,
+                                  password: pass,
+                                  editingRouterId: existing?.id,
+                                );
+                            if (!sheetCtx.mounted) return;
+                            Navigator.pop(sheetCtx);
+                            messenger.showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  existing == null
+                                      ? 'Router added!'
+                                      : 'Router updated!',
+                                ),
+                              ),
+                            );
+                          } on IspApiException catch (e) {
+                            setSheetState(() {
+                              saving = false;
+                              formError = e.message;
+                            });
+                          } catch (_) {
+                            setSheetState(() {
+                              saving = false;
+                              formError = 'Hindi ma-save ang router.';
+                            });
+                          }
+                        },
+                  icon: saving
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save_outlined),
+                  label: Text(existing == null ? 'Save Router' : 'Update Router'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    labelCtrl.dispose();
+    hostCtrl.dispose();
+    portCtrl.dispose();
+    userCtrl.dispose();
+    passCtrl.dispose();
+  }
+
+  Future<void> _confirmDeleteRouter(SavedRouter router) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Delete Router?'),
+        content: Text(
+          'Sigurado ka bang alisin ang router "${router.displayName}"?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dlgCtx).colorScheme.error,
+              foregroundColor: Theme.of(dlgCtx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(routersControllerProvider.notifier).deleteRouter(router.id);
+      messenger.showSnackBar(
+        SnackBar(content: Text('Removed ${router.displayName}.')),
+      );
+    } on IspApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Hindi ma-delete ang router.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final user = ref.watch(currentUserProvider);
+    final isAdmin = user?.isAdmin ?? false;
     final st = ref.watch(routersControllerProvider);
     final ctrl = ref.read(routersControllerProvider.notifier);
+    final selectedRouter = st.selectedRouter;
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
 
@@ -34,16 +285,32 @@ class _RoutersScreenState extends ConsumerState<RoutersScreen> {
         title: const Text('Routers'),
         actions: [
           IconButton(
+            tooltip: 'WiFi Vouchers',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const VoucherGeneratorScreen(),
+              ),
+            ),
+            icon: const Icon(Icons.confirmation_number_outlined),
+          ),
+          IconButton(
             tooltip: 'Refresh routers',
             onPressed: st.loadingRouters ? null : ctrl.loadRouters,
             icon: const Icon(Icons.refresh),
           ),
         ],
       ),
+      floatingActionButton: isAdmin
+          ? FloatingActionButton.extended(
+              onPressed: () => _showRouterFormSheet(),
+              icon: const Icon(Icons.add),
+              label: const Text('Add Router'),
+            )
+          : null,
       body: RefreshIndicator(
         onRefresh: ctrl.loadRouters,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
           children: [
             if (st.loadingRouters && st.routers.isEmpty)
               const Padding(
@@ -105,7 +372,31 @@ class _RoutersScreenState extends ConsumerState<RoutersScreen> {
                   }).toList(),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              if (isAdmin && selectedRouter != null) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          _showRouterFormSheet(existing: selectedRouter),
+                      icon: const Icon(Icons.edit_outlined, size: 17),
+                      label: const Text('Edit'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _confirmDeleteRouter(selectedRouter),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: cs.error,
+                        side: BorderSide(color: cs.error.withValues(alpha: 0.5)),
+                      ),
+                      icon: const Icon(Icons.delete_outline, size: 17),
+                      label: const Text('Delete'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
               if (st.error != null && st.error!.isNotEmpty)
                 Card(
                   color: cs.errorContainer,

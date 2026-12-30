@@ -142,6 +142,49 @@ class RoutersController extends Notifier<RoutersState> {
       );
     }
   }
+
+  Future<void> saveRouter({
+    required String label,
+    required String host,
+    required int port,
+    required String user,
+    required String password,
+    String? editingRouterId,
+  }) async {
+    await _api.saveRouter(
+      label: label,
+      host: host,
+      port: port,
+      user: user,
+      password: password,
+    );
+    if (editingRouterId != null && editingRouterId.isNotEmpty) {
+      final after = await _api.getSavedRouters();
+      final oldStillThere = after.routers.any((r) => r.id == editingRouterId);
+      final hasDifferentNew = after.routers.any(
+        (r) =>
+            r.id != editingRouterId &&
+            r.host == host.trim() &&
+            r.port == port &&
+            r.user == user.trim(),
+      );
+      if (oldStillThere && hasDifferentNew) {
+        await _api.deleteSavedRouter(editingRouterId);
+      }
+    }
+    await loadRouters();
+  }
+
+  Future<void> deleteRouter(String routerId) async {
+    await _api.deleteSavedRouter(routerId);
+    if (state.selectedRouterId == routerId) {
+      state = state.copyWith(
+        clearStatus: true,
+        clearSummary: true,
+      );
+    }
+    await loadRouters();
+  }
 }
 
 final routersControllerProvider =

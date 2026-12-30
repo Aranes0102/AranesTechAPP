@@ -1,3 +1,5 @@
+import 'soa_models.dart';
+
 int _asInt(dynamic v) {
   if (v is num) return v.toInt();
   return int.tryParse('${v ?? 0}') ?? 0;
@@ -519,4 +521,311 @@ class AdminQrPayment {
         return purpose.replaceAll('_', ' ').toUpperCase();
     }
   }
+}
+
+class SalesAnalyticsRow {
+  const SalesAnalyticsRow({
+    required this.kind,
+    required this.at,
+    this.by = '',
+    this.customer = '',
+    this.username = '',
+    this.gross = 0,
+    this.payout = 0,
+    this.cash = 0,
+    this.net = 0,
+    this.method = 'cash',
+    this.note = '',
+    this.routerId = '',
+    this.routerLabel = '',
+    this.customerType = '',
+  });
+
+  final String kind;
+  final String at;
+  final String by;
+  final String customer;
+  final String username;
+  final double gross;
+  final double payout;
+  final double cash;
+  final double net;
+  final String method;
+  final String note;
+  final String routerId;
+  final String routerLabel;
+  final String customerType;
+
+  bool get isHarvest => kind == 'harvest';
+  bool get isCash => method == 'cash';
+
+  factory SalesAnalyticsRow.fromJson(Map<String, dynamic> json) {
+    final gross = _asDouble(json['gross']);
+    final payout = _asDouble(json['payout']);
+    return SalesAnalyticsRow(
+      kind: _asStr(json['kind']),
+      at: _asStr(json['at']),
+      by: _asStr(json['by']),
+      customer: _asStr(json['customer']).isNotEmpty
+          ? _asStr(json['customer'])
+          : _asStr(json['username']),
+      username: _asStr(json['username']),
+      gross: gross,
+      payout: payout,
+      cash: _asDouble(json['cash']),
+      net: json['net'] != null ? _asDouble(json['net']) : (gross - payout),
+      method: _asStr(json['method']).isEmpty
+          ? 'cash'
+          : _asStr(json['method']).toLowerCase(),
+      note: _asStr(json['note']),
+      routerId: _asStr(json['routerId']),
+      routerLabel: _asStr(json['routerLabel']),
+      customerType: _asStr(json['customerType']),
+    );
+  }
+}
+
+class CashOnHandPerson {
+  const CashOnHandPerson({
+    required this.who,
+    this.harvest = 0,
+    this.cashPay = 0,
+    this.gcashPay = 0,
+    this.remitted = 0,
+    this.pending = 0,
+    this.onHand = 0,
+  });
+
+  final String who;
+  final double harvest;
+  final double cashPay;
+  final double gcashPay;
+  final double remitted;
+  final double pending;
+  final double onHand;
+
+  factory CashOnHandPerson.fromJson(Map<String, dynamic> json) =>
+      CashOnHandPerson(
+        who: _asStr(json['who']),
+        harvest: _asDouble(json['harvest']),
+        cashPay: _asDouble(json['cashPay']),
+        gcashPay: _asDouble(json['gcashPay']),
+        remitted: _asDouble(json['remitted']),
+        pending: _asDouble(json['pending']),
+        onHand: _asDouble(json['onHand']),
+      );
+}
+
+class SalesAnalyticsSnapshot {
+  const SalesAnalyticsSnapshot({
+    this.rows = const [],
+    this.people = const [],
+    this.collectors = const [],
+    this.sites = const [],
+    this.scope = 'all',
+    this.me = '',
+    this.today = '',
+  });
+
+  final List<SalesAnalyticsRow> rows;
+  final List<CashOnHandPerson> people;
+  final List<String> collectors;
+  final List<String> sites;
+  final String scope;
+  final String me;
+  final String today;
+
+  factory SalesAnalyticsSnapshot.fromJson(Map<String, dynamic> json) =>
+      SalesAnalyticsSnapshot(
+        rows: (json['rows'] is List ? json['rows'] as List : const [])
+            .whereType<Map>()
+            .map((m) =>
+                SalesAnalyticsRow.fromJson(Map<String, dynamic>.from(m)))
+            .toList(),
+        people: (json['people'] is List ? json['people'] as List : const [])
+            .whereType<Map>()
+            .map(
+                (m) => CashOnHandPerson.fromJson(Map<String, dynamic>.from(m)))
+            .toList(),
+        collectors:
+            (json['collectors'] is List ? json['collectors'] as List : const [])
+                .map((e) => _asStr(e))
+                .where((s) => s.isNotEmpty)
+                .toList(),
+        sites: (json['sites'] is List ? json['sites'] as List : const [])
+            .map((e) => _asStr(e))
+            .where((s) => s.isNotEmpty)
+            .toList(),
+        scope: _asStr(json['scope']).isEmpty ? 'all' : _asStr(json['scope']),
+        me: _asStr(json['me']),
+        today: _asStr(json['today']),
+      );
+}
+
+class StaffPayHistoryStaff {
+  const StaffPayHistoryStaff({
+    required this.username,
+    required this.fullName,
+    this.takeHome = 0,
+    this.payout = 'pending',
+  });
+
+  final String username;
+  final String fullName;
+  final double takeHome;
+  final String payout;
+
+  bool get isPaid => payout == 'paid';
+
+  factory StaffPayHistoryStaff.fromJson(Map<String, dynamic> json) =>
+      StaffPayHistoryStaff(
+        username: _asStr(json['username']),
+        fullName: _asStr(json['fullName']).isNotEmpty
+            ? _asStr(json['fullName'])
+            : _asStr(json['username']),
+        takeHome: _asDouble(json['takeHome']),
+        payout: _asStr(json['payout']).isEmpty
+            ? 'pending'
+            : _asStr(json['payout']),
+      );
+}
+
+class StaffPayHistoryWeek {
+  const StaffPayHistoryWeek({
+    required this.week,
+    this.weekEnd = '',
+    this.gross = 0,
+    this.netBase = 0,
+    this.staff = const [],
+  });
+
+  final String week;
+  final String weekEnd;
+  final double gross;
+  final double netBase;
+  final List<StaffPayHistoryStaff> staff;
+
+  factory StaffPayHistoryWeek.fromJson(Map<String, dynamic> json) =>
+      StaffPayHistoryWeek(
+        week: _asStr(json['week']),
+        weekEnd: _asStr(json['weekEnd']),
+        gross: _asDouble(json['gross']),
+        netBase: _asDouble(json['netBase']),
+        staff: (json['staff'] is List ? json['staff'] as List : const [])
+            .whereType<Map>()
+            .map((m) =>
+                StaffPayHistoryStaff.fromJson(Map<String, dynamic>.from(m)))
+            .toList(),
+      );
+}
+
+class HotspotRatePreset {
+  const HotspotRatePreset({
+    required this.amount,
+    required this.minutes,
+    this.label = '',
+  });
+
+  final double amount;
+  final int minutes;
+  final String label;
+
+  String get durationLabel {
+    if (minutes <= 0) return '0 min';
+    if (minutes % 1440 == 0) {
+      final d = minutes ~/ 1440;
+      return d == 1 ? '1 day' : '$d days';
+    }
+    if (minutes % 60 == 0) {
+      final h = minutes ~/ 60;
+      return h == 1 ? '1 hr' : '$h hrs';
+    }
+    if (minutes > 60) {
+      final h = minutes ~/ 60;
+      final m = minutes % 60;
+      return '${h}h ${m}m';
+    }
+    return '$minutes min';
+  }
+
+  String get chipLabel {
+    final amtStr = amount > 0 ? '₱${amount.toStringAsFixed(0)} · ' : '';
+    final name = label.trim().isNotEmpty ? ' (${label.trim()})' : '';
+    return '$amtStr$durationLabel$name';
+  }
+
+  factory HotspotRatePreset.fromJson(Map<String, dynamic> json) =>
+      HotspotRatePreset(
+        amount: _asDouble(json['amount']),
+        minutes: _asInt(json['minutes']),
+        label: _asStr(json['label']),
+      );
+}
+
+class GeneratedHotspotVoucher {
+  const GeneratedHotspotVoucher({
+    required this.code,
+    required this.minutes,
+    this.amount = 0,
+    this.routerLabel = '',
+    required this.createdAt,
+  });
+
+  final String code;
+  final int minutes;
+  final double amount;
+  final String routerLabel;
+  final DateTime createdAt;
+
+  String get durationLabel =>
+      HotspotRatePreset(amount: amount, minutes: minutes).durationLabel;
+}
+
+List<ThermalPrintLine> buildVoucherThermalLines({
+  required String shopName,
+  required String routerLabel,
+  required List<GeneratedHotspotVoucher> vouchers,
+}) {
+  const sep = '--------------------------------';
+  final header = shopName.trim().isNotEmpty ? shopName.trim() : 'AranesTech WiFi';
+  final lines = <ThermalPrintLine>[
+    ThermalPrintLine(text: header, align: 'center', bold: true),
+    const ThermalPrintLine(
+      text: 'HOTSPOT VOUCHER',
+      align: 'center',
+      bold: true,
+    ),
+  ];
+  if (routerLabel.trim().isNotEmpty) {
+    lines.add(ThermalPrintLine(
+      text: routerLabel.trim(),
+      align: 'center',
+    ));
+  }
+  lines.add(const ThermalPrintLine(text: sep, align: 'center'));
+  for (final v in vouchers) {
+    lines.add(ThermalPrintLine(
+      text: v.code,
+      align: 'center',
+      bold: true,
+      doubleHeight: true,
+    ));
+    lines.add(ThermalPrintLine(
+      text: 'Time: ${v.durationLabel}',
+      align: 'center',
+    ));
+    if (v.amount > 0) {
+      lines.add(ThermalPrintLine(
+        text: 'Price: PHP ${v.amount.toStringAsFixed(0)}',
+        align: 'center',
+        bold: true,
+      ));
+    }
+    lines.add(const ThermalPrintLine(text: sep, align: 'center'));
+  }
+  lines.add(const ThermalPrintLine(
+    text: 'Salamat sa pag-connect!',
+    align: 'center',
+  ));
+  return lines;
 }

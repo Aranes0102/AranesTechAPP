@@ -1752,6 +1752,215 @@ class IspApi {
       _handleDioError(e);
     }
   }
+
+  Future<void> deleteTicket(String id) async {
+    try {
+      final res = await _dio.delete<Map<String, dynamic>>(
+        '/api/tickets/${Uri.encodeComponent(id)}',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-delete ang ticket.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<SalesAnalyticsSnapshot> getSalesAnalytics() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/sales/analytics',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang sales analytics.').toString(),
+        );
+      }
+      return SalesAnalyticsSnapshot.fromJson(
+        Map<String, dynamic>.from(body['data'] as Map),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<HotspotRatePreset>> getHotspotRatesConfig(String routerId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/hotspot/rates-config',
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang hotspot rates.').toString(),
+        );
+      }
+      final data = Map<String, dynamic>.from(body['data'] as Map);
+      final raw = data['rates'] is List ? data['rates'] as List : const [];
+      return raw
+          .whereType<Map>()
+          .map((m) => HotspotRatePreset.fromJson(Map<String, dynamic>.from(m)))
+          .where((p) => p.minutes > 0)
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> createHotspotVoucher({
+    required String routerId,
+    required String code,
+    required int seconds,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/hotspot/addtime',
+        data: {'name': code, 'seconds': seconds},
+        options: _authOptions(routerId: routerId),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi magawa ang voucher.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> setStaffVale({
+    required String staff,
+    required double vale,
+    String? week,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/staff-pay/vale',
+        data: {
+          'staff': staff,
+          'vale': vale,
+          if (week != null && week.isNotEmpty) 'week': week,
+        },
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-update ang vale.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> setStaffPayout({
+    required String staff,
+    required String status,
+    String method = 'gcash',
+    String ref = '',
+    String? week,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/staff-pay/payout',
+        data: {
+          'staff': staff,
+          'status': status,
+          'method': method,
+          if (ref.trim().isNotEmpty) 'ref': ref.trim(),
+          if (week != null && week.isNotEmpty) 'week': week,
+        },
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-update ang payout status.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<StaffPayHistoryWeek>> getStaffPayHistory({int weeks = 12}) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/staff-pay/history',
+        queryParameters: {'weeks': weeks},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! List) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang payroll history.').toString(),
+        );
+      }
+      return (body['data'] as List)
+          .whereType<Map>()
+          .map(
+              (m) => StaffPayHistoryWeek.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> saveRouter({
+    required String label,
+    required String host,
+    required int port,
+    required String user,
+    required String password,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/saved-routers',
+        data: {
+          'label': label.trim(),
+          'host': host.trim(),
+          'port': '$port',
+          'user': user.trim(),
+          'password': password,
+        },
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-save ang router.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> deleteSavedRouter(String id) async {
+    try {
+      final res = await _dio.delete<Map<String, dynamic>>(
+        '/api/saved-routers/${Uri.encodeComponent(id)}',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-delete ang router.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
 }
 
 final ispApiProvider = Provider<IspApi>((ref) {

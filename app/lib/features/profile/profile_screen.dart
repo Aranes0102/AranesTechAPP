@@ -18,6 +18,7 @@ import '../routers/routers_controller.dart';
 import '../shell/theme_controller.dart';
 import '../soa/soa_history_screen.dart';
 import '../soa/soa_settings_screen.dart';
+import '../vouchers/voucher_generator_screen.dart';
 import 'widgets/push_notifications_card.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -380,12 +381,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.bar_chart_rounded),
-                      title: const Text('Sales / Coin Board'),
-                      subtitle: const Text('Today, 7-day & 30-day vendo revenue'),
+                      title: const Text('Sales & Collection Reports'),
+                      subtitle: const Text('Coin board, variance, cash on hand & reports'),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => const SalesScreen(),
+                        ),
+                      ),
+                    ),
+                  if (user.canViewRouters || user.isAdmin)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.confirmation_number_outlined),
+                      title: const Text('Hotspot Vouchers & 58mm Print'),
+                      subtitle: const Text('Generate WiFi vouchers & print on P210'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const VoucherGeneratorScreen(),
                         ),
                       ),
                     ),

@@ -5,9 +5,11 @@ import '../../core/models/ops_models.dart';
 
 enum SalesPeriod { today, week, month }
 
-enum SalesTab { coinBoard, variance }
+enum SalesTab { coinBoard, variance, reports }
 
 enum VarianceFilter { all, shortOnly, overOnly }
+
+enum ReportPeriod { today, week, month, all }
 
 class HarvestVarianceRow {
   const HarvestVarianceRow({
@@ -27,20 +29,93 @@ class SalesState {
   const SalesState({
     this.snapshot,
     this.vendos = const [],
+    this.analytics,
     this.period = SalesPeriod.today,
     this.tab = SalesTab.coinBoard,
     this.varianceFilter = VarianceFilter.all,
+    this.reportPeriod = ReportPeriod.month,
     this.loading = false,
     this.error,
   });
 
   final CoinBoardSnapshot? snapshot;
   final List<HarvestVendo> vendos;
+  final SalesAnalyticsSnapshot? analytics;
   final SalesPeriod period;
   final SalesTab tab;
   final VarianceFilter varianceFilter;
+  final ReportPeriod reportPeriod;
   final bool loading;
   final String? error;
+
+  DateTime _referenceDate() {
+    final t = analytics?.today.trim() ?? '';
+    final parsed = t.isNotEmpty ? DateTime.tryParse(t) : null;
+    if (parsed != null) {
+      return DateTime(parsed.year, parsed.month, parsed.day);
+    }
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  List<SalesAnalyticsRow> filteredAnalyticsRows({String query = ''}) {
+    final snap = analytics;
+    if (snap == null) return const [];
+    final q = query.trim().toLowerCase();
+    final refDay = _referenceDate();
+    final cutoff = switch (reportPeriod) {
+      ReportPeriod.today => refDay,
+      ReportPeriod.week => refDay.subtract(const Duration(days: 6)),
+      ReportPeriod.month => refDay.subtract(const Duration(days: 29)),
+      ReportPeriod.all => null,
+    };
+    return snap.rows.where((r) {
+      if (cutoff != null) {
+        final dt = DateTime.tryParse(r.at.trim());
+        if (dt == null) return false;
+        final rowDay = DateTime(dt.year, dt.month, dt.day);
+        if (rowDay.isBefore(cutoff)) return false;
+      }
+      if (q.isEmpty) return true;
+      final hay = '${r.customer} ${r.username} ${r.by} ${r.routerLabel} ${r.method} ${r.note} ${r.kind}'.toLowerCase();
+      return hay.contains(q);
+    }).toList();
+  }
+
+  ({
+    double gross,
+    double net,
+    double cashPay,
+    double gcashPay,
+    double harvest,
+    int count,
+  }) analyticsTotals({String query = ''}) {
+    final rows = filteredAnalyticsRows(query: query);
+    var gross = 0.0;
+    var net = 0.0;
+    var cashPay = 0.0;
+    var gcashPay = 0.0;
+    var harvest = 0.0;
+    for (final r in rows) {
+      gross += r.gross;
+      net += r.net;
+      if (r.isHarvest) {
+        harvest += r.gross;
+      } else if (r.isCash) {
+        cashPay += r.gross;
+      } else {
+        gcashPay += r.gross;
+      }
+    }
+    return (
+      gross: gross,
+      net: net,
+      cashPay: cashPay,
+      gcashPay: gcashPay,
+      harvest: harvest,
+      count: rows.length,
+    );
+  }
 
   CoinBucket get activeTotal {
     final snap = snapshot;
@@ -122,9 +197,11 @@ class SalesState {
   SalesState copyWith({
     CoinBoardSnapshot? snapshot,
     List<HarvestVendo>? vendos,
+    SalesAnalyticsSnapshot? analytics,
     SalesPeriod? period,
     SalesTab? tab,
     VarianceFilter? varianceFilter,
+    ReportPeriod? reportPeriod,
     bool? loading,
     String? error,
     bool clearError = false,
@@ -132,9 +209,11 @@ class SalesState {
       SalesState(
         snapshot: snapshot ?? this.snapshot,
         vendos: vendos ?? this.vendos,
+        analytics: analytics ?? this.analytics,
         period: period ?? this.period,
         tab: tab ?? this.tab,
         varianceFilter: varianceFilter ?? this.varianceFilter,
+        reportPeriod: reportPeriod ?? this.reportPeriod,
         loading: loading ?? this.loading,
         error: clearError ? null : (error ?? this.error),
       );
@@ -152,12 +231,18 @@ class SalesController extends Notifier<SalesState> {
       final results = await Future.wait([
         _api.getSalesCoinBoard(),
         _api.getHarvest().catchError((_) => const <HarvestVendo>[]),
+        _api
+            .getSalesAnalytics()
+            .then<SalesAnalyticsSnapshot?>((v) => v)
+            .catchError((_) => null),
       ]);
       final snap = results[0] as CoinBoardSnapshot;
       final vendos = results[1] as List<HarvestVendo>;
+      final analytics = results[2] as SalesAnalyticsSnapshot?;
       state = state.copyWith(
         snapshot: snap,
         vendos: vendos,
+        analytics: analytics,
         loading: false,
         clearError: true,
       );
@@ -181,6 +266,10 @@ class SalesController extends Notifier<SalesState> {
 
   void setVarianceFilter(VarianceFilter filter) {
     state = state.copyWith(varianceFilter: filter);
+  }
+
+  void setReportPeriod(ReportPeriod period) {
+    state = state.copyWith(reportPeriod: period);
   }
 }
 

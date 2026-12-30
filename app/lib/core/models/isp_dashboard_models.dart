@@ -33,6 +33,7 @@ class SavedRouter {
     required this.host,
     required this.port,
     this.user = '',
+    this.password = '',
     this.reachable,
   });
 
@@ -41,16 +42,18 @@ class SavedRouter {
   final String host;
   final int port;
   final String user;
+  final String password;
   final bool? reachable;
 
   String get displayName => label.trim().isNotEmpty ? label.trim() : '$host:$port';
 
-  SavedRouter copyWith({bool? reachable}) => SavedRouter(
+  SavedRouter copyWith({String? password, bool? reachable}) => SavedRouter(
         id: id,
         label: label,
         host: host,
         port: port,
         user: user,
+        password: password ?? this.password,
         reachable: reachable ?? this.reachable,
       );
 
@@ -60,6 +63,7 @@ class SavedRouter {
         host: _asStr(json['host']),
         port: _asInt(json['port']) == 0 ? 8728 : _asInt(json['port']),
         user: _asStr(json['user']),
+        password: _asStr(json['password']),
         reachable: json.containsKey('reachable') ? _asBool(json['reachable']) : null,
       );
 }

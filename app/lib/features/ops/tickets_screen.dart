@@ -228,6 +228,64 @@ class _TicketThreadScreenState extends ConsumerState<TicketThreadScreen> {
     }
   }
 
+  Future<void> _confirmDeleteTicket(SupportTicket ticket) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: const Text('Delete Ticket?'),
+        content: Text(
+          'Sigurado ka bang burahin ang ticket "${ticket.subject}"? Hindi na ito maibabalik.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dlgCtx).colorScheme.error,
+              foregroundColor: Theme.of(dlgCtx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(ticketsControllerProvider.notifier).deleteTicket(ticket.id);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Ticket deleted.')),
+      );
+      Navigator.of(context).pop();
+    } on IspApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Hindi ma-delete ang ticket.')),
+      );
+    }
+  }
+
+  String _formatTimestamp(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return '';
+    final dt = DateTime.tryParse(s);
+    if (dt == null) return s;
+    final local = dt.toLocal();
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final h = local.hour % 12 == 0 ? 12 : local.hour % 12;
+    final m = local.minute.toString().padLeft(2, '0');
+    final ampm = local.hour >= 12 ? 'PM' : 'AM';
+    return '${months[local.month - 1]} ${local.day}, $h:$m $ampm';
+  }
+
   @override
   Widget build(BuildContext context) {
     final st = ref.watch(ticketsControllerProvider);
@@ -248,6 +306,11 @@ class _TicketThreadScreenState extends ConsumerState<TicketThreadScreen> {
           TextButton(
             onPressed: () => _confirmToggleStatus(ticket),
             child: Text(ticket.isClosed ? 'Reopen' : 'Close'),
+          ),
+          IconButton(
+            tooltip: 'Delete ticket',
+            onPressed: () => _confirmDeleteTicket(ticket),
+            icon: Icon(Icons.delete_outline, color: cs.error),
           ),
         ],
       ),
@@ -294,6 +357,19 @@ class _TicketThreadScreenState extends ConsumerState<TicketThreadScreen> {
                                 : cs.onSurface,
                           ),
                         ),
+                        if (m.at.trim().isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            _formatTimestamp(m.at),
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: (right
+                                      ? cs.onPrimaryContainer
+                                      : cs.onSurfaceVariant)
+                                  .withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

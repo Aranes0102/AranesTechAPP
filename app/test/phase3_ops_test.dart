@@ -297,13 +297,15 @@ void main() {
     expect(find.text('Mark Tapos'), findsOneWidget);
     expect(find.text('Approve'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Mark Tapos'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Mark Tapos'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Mark Tapos'));
     await tester.pumpAndSettle();
     expect(api.lastMarkedJobDone, 'j1');
 
-    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.ensureVisible(find.text('Approve'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Approve'));
     await tester.pumpAndSettle();

@@ -77,6 +77,11 @@ class TicketsController extends Notifier<TicketsState> {
     await _api.updateTicketStatus(id: ticketId, status: status);
     await loadTickets();
   }
+
+  Future<void> deleteTicket(String ticketId) async {
+    await _api.deleteTicket(ticketId);
+    await loadTickets();
+  }
 }
 
 final ticketsControllerProvider =
