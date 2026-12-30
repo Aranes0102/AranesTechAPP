@@ -203,6 +203,67 @@
     return fb;
   }
 
+  function extractRouterInterfaces(hotspotServersResp, statusLiveResp) {
+    const seen = new Set();
+    const out = [];
+    const add = (val) => {
+      const name = String(val == null ? '' : val).trim();
+      if (!name || seen.has(name)) return;
+      seen.add(name);
+      out.push(name);
+    };
+
+    const hsData = hotspotServersResp && hotspotServersResp.success !== false && Array.isArray(hotspotServersResp.data)
+      ? hotspotServersResp.data
+      : [];
+    for (const s of hsData) {
+      if (s && s.interface) add(s.interface);
+    }
+
+    const liveData = statusLiveResp && statusLiveResp.success !== false && statusLiveResp.data && Array.isArray(statusLiveResp.data.interfaces)
+      ? statusLiveResp.data.interfaces
+      : [];
+    for (const name of liveData) {
+      add(name);
+    }
+
+    return out;
+  }
+
+  function buildInterfaceOptions(interfaces, currentValue) {
+    const list = Array.isArray(interfaces) ? interfaces : [];
+    const cur = String(currentValue == null ? '' : currentValue).trim();
+    const opts = [];
+    const seen = new Set();
+    if (cur && !list.includes(cur)) {
+      seen.add(cur);
+      opts.push({ value: cur, label: cur + ' (saved)' });
+    }
+    for (const item of list) {
+      const name = String(item == null ? '' : item).trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      opts.push({ value: name, label: name });
+    }
+    return opts;
+  }
+
+  function injectSettingsIntoPreviewHtml(previewHtml, settingsJsonString) {
+    const html = String(previewHtml == null ? '' : previewHtml);
+    const safeLiteral = JSON.stringify(String(settingsJsonString == null ? '{}' : settingsJsonString))
+      .replace(/<\//g, '<\\/');
+    const replacement = 'window.__PORTAL_SETTINGS__=' + safeLiteral + ';';
+    const existingRe = /window\.__PORTAL_SETTINGS__\s*=\s*"(?:\\.|[^"\\])*"\s*;?/;
+    if (existingRe.test(html)) {
+      return html.replace(existingRe, () => replacement);
+    }
+    const scriptTag = '<script>' + replacement + '</' + 'script>\n';
+    if (/<head[^>]*>/i.test(html)) {
+      return html.replace(/<head([^>]*)>/i, (m, attrs) => '<head' + attrs + '>\n' + scriptTag);
+    }
+    return scriptTag + html;
+  }
+
   // -------------------------------------------------------------------------
   // BROWSER UI
   // -------------------------------------------------------------------------
@@ -212,6 +273,12 @@
       baseObj: deepClone(DEFAULT_SETTINGS_JSON),
       hasLoaded: false,
       vendos: [],
+      customIfaceIdx: {},
+      interfaces: [],
+      portals: [],
+      selectedPortalId: '',
+      portalPreviewCache: {},
+      previewTimer: null,
       sending: false,
     };
 
@@ -227,6 +294,15 @@
 
     function setStatus(msg, kind) {
       const node = el('pwVisualStatus');
+      if (!node) return;
+      node.textContent = msg || '';
+      node.style.color = kind === 'err'
+        ? '#dc2626'
+        : (kind === 'ok' ? '#0f766e' : 'var(--muted, #64748b)');
+    }
+
+    function setPreviewStatus(msg, kind) {
+      const node = el('pwPreviewStatus');
       if (!node) return;
       node.textContent = msg || '';
       node.style.color = kind === 'err'
@@ -275,24 +351,123 @@
       }
     }
 
+    function renderPortalPreviewNow() {
+      const iframe = el('pwPreviewIframe');
+      if (!iframe) return;
+      const pid = state.selectedPortalId;
+      if (!pid || !state.portalPreviewCache[pid]) return;
+      const merged = mergeSettingsJson(state.baseObj, readFormEdits());
+      const jsonStr = JSON.stringify(merged, null, 4);
+      const html = injectSettingsIntoPreviewHtml(state.portalPreviewCache[pid], jsonStr);
+      iframe.srcdoc = html;
+      const p = state.portals.find((x) => x.id === pid);
+      setPreviewStatus(
+        'Live preview: ' + ((p && p.name) || 'Portal') + ' (375×667)',
+        'ok'
+      );
+    }
+
+    function schedulePortalPreviewUpdate() {
+      if (state.previewTimer) clearTimeout(state.previewTimer);
+      state.previewTimer = setTimeout(() => {
+        state.previewTimer = null;
+        renderPortalPreviewNow();
+      }, 250);
+    }
+
     function updateThemePreview() {
-      const box = el('pwThemePreview');
-      if (!box) return;
-      const bg = (el('pwThBg') && el('pwThBg').value.trim()) || '#133467';
-      const cont = (el('pwThContainer') && el('pwThContainer').value.trim()) || 'white';
-      const accent = (el('pwThColor') && el('pwThColor').value.trim()) || '#56AEFF';
-      const txt = (el('pwThText') && el('pwThText').value.trim()) || 'darkblue';
-      box.style.background = bg;
-      const card = el('pwThemePreviewCard');
-      if (card) {
-        card.style.background = cont;
-        card.style.color = txt;
-        card.style.borderColor = accent;
+      schedulePortalPreviewUpdate();
+    }
+
+    async function loadPortalPreviewHtml(portalId, forceRefresh) {
+      if (!portalId) return;
+      if (!forceRefresh && state.portalPreviewCache[portalId]) {
+        renderPortalPreviewNow();
+        return;
       }
-      const btn = el('pwThemePreviewBtn');
+      setPreviewStatus('Naglo-load ng portal preview...', 'info');
+      try {
+        const resp = await fetch('/api/portals/' + encodeURIComponent(portalId) + '/preview');
+        const r = await resp.json();
+        if (!r || !r.success || !r.data || !r.data.html) {
+          setPreviewStatus((r && r.error) || 'Hindi ma-load ang portal preview.', 'err');
+          return;
+        }
+        state.portalPreviewCache[portalId] = r.data.html;
+        if (state.selectedPortalId === portalId) {
+          renderPortalPreviewNow();
+        }
+      } catch (e) {
+        setPreviewStatus('Preview error: ' + ((e && e.message) ? e.message : 'network error'), 'err');
+      }
+    }
+
+    async function loadPortalsForPreview(forceRefresh) {
+      const sel = el('pwPreviewPortalSelect');
+      if (!sel) return;
+      if (!forceRefresh && state.portals.length) {
+        if (state.selectedPortalId) {
+          await loadPortalPreviewHtml(state.selectedPortalId, false);
+        }
+        return;
+      }
+      setPreviewStatus('Kumukuha ng listahan ng portal themes...', 'info');
+      try {
+        const resp = await fetch('/api/portals');
+        const r = await resp.json();
+        const list = (r && r.success && Array.isArray(r.data)) ? r.data : [];
+        state.portals = list;
+        if (!list.length) {
+          sel.innerHTML = '<option value="">Walang portal na available</option>';
+          setPreviewStatus('Walang portal template na nahanap sa server.', 'info');
+          return;
+        }
+        const preferred = list.find((p) => p.id === state.selectedPortalId)
+          || list.find((p) => p.owned)
+          || list[0];
+        state.selectedPortalId = preferred.id;
+        sel.innerHTML = list.map((p) => (
+          '<option value="' + esc(p.id) + '"' + (p.id === preferred.id ? ' selected' : '') + '>' +
+          esc(p.name) + (p.version ? ' (' + esc(p.version) + ')' : '') +
+          '</option>'
+        )).join('');
+        await loadPortalPreviewHtml(preferred.id, !!forceRefresh);
+      } catch (e) {
+        setPreviewStatus('Hindi makuha ang portal list: ' + ((e && e.message) ? e.message : 'error'), 'err');
+      }
+    }
+
+    async function loadRouterInterfaces() {
+      const btn = el('pwRefreshIfacesBtn');
       if (btn) {
-        btn.style.background = accent;
-        btn.style.color = '#ffffff';
+        btn.disabled = true;
+        btn.textContent = 'Loading...';
+      }
+      try {
+        const [hsRes, liveRes] = await Promise.allSettled([
+          fetch('/api/hotspot/servers').then((r) => r.json()),
+          fetch('/api/status/live').then((r) => r.json()),
+        ]);
+        const hs = hsRes.status === 'fulfilled' ? hsRes.value : null;
+        const live = liveRes.status === 'fulfilled' ? liveRes.value : null;
+        const ifaces = extractRouterInterfaces(hs, live);
+        if (ifaces.length) {
+          state.interfaces = ifaces;
+        }
+        renderVendos();
+        const hint = el('pwIfacesHint');
+        if (hint) {
+          hint.textContent = state.interfaces.length
+            ? ('Na-load: ' + state.interfaces.length + ' interface mula sa MikroTik')
+            : 'Walang nakuha na interface (offline o hindi pa naka-connect — pwede mag-custom input).';
+        }
+      } catch (_) {
+        // Keep previous interfaces list safely
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Refresh Interfaces';
+        }
       }
     }
 
@@ -303,7 +478,15 @@
         host.innerHTML = '<div class="hint" style="margin:6px 0">Walang vendo entry. I-click ang <b>+ Add Vendo</b> para magdagdag.</div>';
         return;
       }
-      host.innerHTML = state.vendos.map((v, i) => `
+      host.innerHTML = state.vendos.map((v, i) => {
+        const opts = buildInterfaceOptions(state.interfaces, v.interfaceName);
+        const isCustom = !!state.customIfaceIdx[i] || (!opts.length && !state.interfaces.length);
+        const selectHtml = opts.map((o) => (
+          '<option value="' + esc(o.value) + '"' + (!isCustom && o.value === v.interfaceName ? ' selected' : '') + '>' +
+          esc(o.label) + '</option>'
+        )).join('') + '<option value="__custom__"' + (isCustom ? ' selected' : '') + '>+ Custom / Manual...</option>';
+
+        return `
         <div class="card" style="padding:10px;margin:8px 0;border:1px solid var(--border, #cbd5e1)" data-vendo-idx="${i}">
           <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px">
             <strong style="font-size:13px">Vendo #${i + 1}</strong>
@@ -326,11 +509,15 @@
             </div>
             <div>
               <label style="font-weight:400;font-size:12px">Interface Name</label>
-              <input data-vendo-field="interfaceName" data-idx="${i}" value="${esc(v.interfaceName || '')}" placeholder="Bridgehotspot" />
+              <select data-vendo-iface-select data-idx="${i}" style="width:100%">
+                ${selectHtml}
+              </select>
+              <input data-vendo-iface-custom data-idx="${i}" value="${esc(v.interfaceName || '')}" placeholder="hal. Bridgehotspot o vlan13" style="margin-top:6px;display:${isCustom ? '' : 'none'}" />
             </div>
           </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
 
       host.querySelectorAll('[data-vendo-field]').forEach((inp) => {
         inp.addEventListener('input', () => {
@@ -338,6 +525,40 @@
           const field = inp.getAttribute('data-vendo-field');
           if (state.vendos[idx] && field) {
             state.vendos[idx][field] = inp.value;
+            schedulePortalPreviewUpdate();
+          }
+        });
+      });
+
+      host.querySelectorAll('[data-vendo-iface-select]').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          const idx = Number(sel.getAttribute('data-idx'));
+          const customInp = host.querySelector('[data-vendo-iface-custom][data-idx="' + idx + '"]');
+          if (!state.vendos[idx]) return;
+          if (sel.value === '__custom__') {
+            state.customIfaceIdx[idx] = true;
+            if (customInp) {
+              customInp.style.display = '';
+              customInp.focus();
+            }
+          } else {
+            state.customIfaceIdx[idx] = false;
+            state.vendos[idx].interfaceName = sel.value;
+            if (customInp) {
+              customInp.value = sel.value;
+              customInp.style.display = 'none';
+            }
+            schedulePortalPreviewUpdate();
+          }
+        });
+      });
+
+      host.querySelectorAll('[data-vendo-iface-custom]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          const idx = Number(inp.getAttribute('data-idx'));
+          if (state.vendos[idx]) {
+            state.vendos[idx].interfaceName = inp.value;
+            schedulePortalPreviewUpdate();
           }
         });
       });
@@ -346,7 +567,9 @@
         btn.addEventListener('click', () => {
           const idx = Number(btn.getAttribute('data-remove-vendo'));
           state.vendos.splice(idx, 1);
+          state.customIfaceIdx = {};
           renderVendos();
+          schedulePortalPreviewUpdate();
         });
       });
     }
@@ -388,6 +611,7 @@
     function populateForm(obj) {
       state.baseObj = deepClone(obj || {});
       state.hasLoaded = true;
+      state.customIfaceIdx = {};
       const at = state.baseObj.AranesTechConfig || {};
       const st = state.baseObj.Settings || {};
       const th = state.baseObj.custom_theme || {};
@@ -430,7 +654,7 @@
       if (el('pwThColorPick')) el('pwThColorPick').value = normalizeHexForPicker(colVal, '#56aeff');
       if (el('pwThText')) el('pwThText').value = txtVal;
       if (el('pwThTextPick')) el('pwThTextPick').value = normalizeHexForPicker(txtVal, '#00008b');
-      updateThemePreview();
+      schedulePortalPreviewUpdate();
     }
 
     function syncFromRawTextarea() {
@@ -460,7 +684,7 @@
       if (!textInp || !pickInp) return;
       pickInp.addEventListener('input', () => {
         textInp.value = pickInp.value;
-        updateThemePreview();
+        schedulePortalPreviewUpdate();
       });
       textInp.addEventListener('input', () => {
         const norm = normalizeHexForPicker(textInp.value, '');
@@ -469,8 +693,21 @@
         } else if (norm) {
           pickInp.value = norm;
         }
-        updateThemePreview();
+        schedulePortalPreviewUpdate();
       });
+    }
+
+    function bindLivePreviewListeners() {
+      const ids = [
+        'pwAtGcash', 'pwAtSpin', 'pwAtKey', 'pwAtGcashUrl', 'pwAtSpinStatusUrl', 'pwAtSpinUrl',
+        'pwSetFooterText', 'pwSetFooterLink', 'pwSetCurrency', 'pwSetVendoOpt', 'pwSetLoginOpt',
+        'pwSetConvertVoucher', 'pwSetCustomTheme',
+      ];
+      for (const id of ids) {
+        const node = el(id);
+        if (!node) continue;
+        node.addEventListener(node.type === 'checkbox' ? 'change' : 'input', schedulePortalPreviewUpdate);
+      }
     }
 
     async function sendToMikrotik() {
@@ -605,10 +842,14 @@
           </div>
 
           <div class="card" style="padding:12px;margin-bottom:10px;border:1px solid var(--border, #cbd5e1)">
-            <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:4px">
+            <div class="row" style="justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
               <h3 style="margin:0;font-size:14px">Vendo Addresses (VendoAddresses)</h3>
-              <button type="button" id="pwAddVendoBtn" class="btn-ghost btn-sm">+ Add Vendo</button>
+              <div class="row" style="gap:6px;flex-wrap:wrap">
+                <button type="button" id="pwRefreshIfacesBtn" class="btn-ghost btn-sm">Refresh Interfaces</button>
+                <button type="button" id="pwAddVendoBtn" class="btn-ghost btn-sm">+ Add Vendo</button>
+              </div>
             </div>
+            <div id="pwIfacesHint" class="hint" style="margin:0 0 6px;font-size:11.5px"></div>
             <div id="pwVendoList"></div>
           </div>
 
@@ -646,10 +887,28 @@
                 </div>
               </div>
             </div>
-            <div id="pwThemePreview" style="margin-top:10px;padding:12px;border-radius:10px;text-align:center">
-              <div id="pwThemePreviewCard" style="max-width:260px;margin:0 auto;padding:10px;border-radius:8px;border:2px solid #56AEFF">
-                <div style="font-weight:700;font-size:13px;margin-bottom:6px">Portal Theme Preview</div>
-                <span id="pwThemePreviewBtn" style="display:inline-block;padding:4px 12px;border-radius:999px;font-size:11px;font-weight:700">Insert Coin</span>
+
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border, #cbd5e1)">
+              <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                <strong style="font-size:13px">Live Portal Preview (Cellphone View)</strong>
+                <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+                  <select id="pwPreviewPortalSelect" style="width:auto;min-width:210px">
+                    <option value="">Naglo-load ng themes...</option>
+                  </select>
+                  <button type="button" id="pwRefreshPreviewBtn" class="btn-ghost btn-sm">Refresh Preview</button>
+                </div>
+              </div>
+              <div id="pwPreviewStatus" class="hint" style="margin:0 0 10px;font-size:12px"></div>
+              <div id="pwThemePreview" style="display:flex;justify-content:center;padding:8px 0">
+                <div style="width:375px;max-width:100%;border-radius:28px;padding:10px;background:#111827;box-shadow:0 12px 30px rgba(0,0,0,0.35)">
+                  <div style="width:92px;height:6px;border-radius:999px;background:#374151;margin:2px auto 10px"></div>
+                  <iframe
+                    id="pwPreviewIframe"
+                    sandbox="allow-scripts allow-forms allow-modals"
+                    title="Portal Cellphone Preview"
+                    style="width:100%;height:667px;border:0;border-radius:18px;background:#ffffff;display:block"
+                  ></iframe>
+                </div>
               </div>
             </div>
           </div>
@@ -701,14 +960,27 @@
         notify('Default template loaded — i-edit at i-click "Run / Send settings.json to MikroTik".', 'ok');
       });
 
+      el('pwRefreshIfacesBtn').addEventListener('click', loadRouterInterfaces);
+
       el('pwAddVendoBtn').addEventListener('click', () => {
         state.vendos.push({
           ssid: '',
           vendoName: '',
           vendoIp: '',
-          interfaceName: 'Bridgehotspot',
+          interfaceName: state.interfaces[0] || 'Bridgehotspot',
         });
         renderVendos();
+        schedulePortalPreviewUpdate();
+      });
+
+      el('pwPreviewPortalSelect').addEventListener('change', (ev) => {
+        const pid = ev.target.value;
+        state.selectedPortalId = pid;
+        if (pid) loadPortalPreviewHtml(pid, false);
+      });
+
+      el('pwRefreshPreviewBtn').addEventListener('click', () => {
+        loadPortalsForPreview(true);
       });
 
       el('pwSendToMtBtn').addEventListener('click', sendToMikrotik);
@@ -717,6 +989,7 @@
       bindColorPair('pwThContainer', 'pwThContainerPick', '#ffffff');
       bindColorPair('pwThColor', 'pwThColorPick', '#56aeff');
       bindColorPair('pwThText', 'pwThTextPick', '#00008b');
+      bindLivePreviewListeners();
 
       populateForm(DEFAULT_SETTINGS_JSON);
       state.hasLoaded = false;
@@ -726,6 +999,8 @@
       } else {
         setStatus('I-click ang "Refresh" o "Reload from MikroTik" para basahin ang settings.json.', 'info');
       }
+      loadRouterInterfaces();
+      loadPortalsForPreview(false);
     }
 
     function wrapLoaders() {
@@ -734,6 +1009,8 @@
         const wrapped = async function () {
           const out = await origLoad.apply(this, arguments);
           syncFromRawTextarea();
+          loadRouterInterfaces();
+          loadPortalsForPreview(false);
           return out;
         };
         wrapped.__pwWrapped = true;
@@ -769,6 +1046,9 @@
     validateVendoRow,
     mergeSettingsJson,
     normalizeHexForPicker,
+    extractRouterInterfaces,
+    buildInterfaceOptions,
+    injectSettingsIntoPreviewHtml,
     bootBrowser,
   };
 });

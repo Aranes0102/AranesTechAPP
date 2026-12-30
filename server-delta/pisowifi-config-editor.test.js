@@ -8,6 +8,9 @@ const {
   validateVendoRow,
   mergeSettingsJson,
   normalizeHexForPicker,
+  extractRouterInterfaces,
+  buildInterfaceOptions,
+  injectSettingsIntoPreviewHtml,
 } = require('./public/pisowifi-config-editor.js');
 
 test('parseSettingsJson parses valid JSON objects and rejects invalid input', () => {
@@ -137,4 +140,61 @@ test('normalizeHexForPicker handles short hex, full hex, named colors, and fallb
   assert.equal(normalizeHexForPicker('white', '#000000'), '#ffffff');
   assert.equal(normalizeHexForPicker('darkblue', '#000000'), '#00008b');
   assert.equal(normalizeHexForPicker('invalid-color', '#123456'), '#123456');
+});
+
+test('extractRouterInterfaces prioritizes hotspot server interfaces and deduplicates', () => {
+  const res = extractRouterInterfaces(
+    {
+      success: true,
+      data: [
+        { name: 'hs1', interface: 'Bridgehotspot' },
+        { name: 'hs2', interface: ' vlan13 ' },
+        { name: 'hs3', interface: 'Bridgehotspot' },
+        { name: 'hs4', interface: '' },
+      ],
+    },
+    {
+      success: true,
+      data: {
+        interfaces: ['ether1-wan', 'Bridgehotspot', 'vlan14', ''],
+      },
+    }
+  );
+  assert.deepEqual(res, ['Bridgehotspot', 'vlan13', 'ether1-wan', 'vlan14']);
+  assert.deepEqual(extractRouterInterfaces(null, { success: false }), []);
+});
+
+test('buildInterfaceOptions preserves unknown saved interface without duplicates', () => {
+  const withSaved = buildInterfaceOptions(['Bridgehotspot', 'vlan13'], 'old-vlan');
+  assert.deepEqual(withSaved, [
+    { value: 'old-vlan', label: 'old-vlan (saved)' },
+    { value: 'Bridgehotspot', label: 'Bridgehotspot' },
+    { value: 'vlan13', label: 'vlan13' },
+  ]);
+
+  const noDup = buildInterfaceOptions(['Bridgehotspot', 'vlan13'], 'vlan13');
+  assert.deepEqual(noDup, [
+    { value: 'Bridgehotspot', label: 'Bridgehotspot' },
+    { value: 'vlan13', label: 'vlan13' },
+  ]);
+});
+
+test('injectSettingsIntoPreviewHtml replaces __PORTAL_SETTINGS__ safely and round-trips JSON', () => {
+  const baseHtml = '<html><head><script>window.__PORTAL_SETTINGS__="{\\"old\\":true}";</script><script>/*mock*/</script></head><body>Portal</body></html>';
+  const nextJson = JSON.stringify({
+    Settings: { footer_text: 'Test </script> Footer' },
+    custom_theme: { background: '#0f766e', container: '#ffffff', color: '#14b8a6', textcolor: '#0f172a' },
+  });
+  const out = injectSettingsIntoPreviewHtml(baseHtml, nextJson);
+  assert.equal(out.includes('Test </script> Footer'), false);
+  const m = out.match(/window\.__PORTAL_SETTINGS__=("(?:\\.|[^"\\])*");/);
+  assert.ok(m);
+  const decodedLiteral = JSON.parse(m[1]);
+  const parsed = JSON.parse(decodedLiteral);
+  assert.equal(parsed.Settings.footer_text, 'Test </script> Footer');
+  assert.equal(parsed.custom_theme.background, '#0f766e');
+
+  const noExisting = '<html><head></head><body>Hello</body></html>';
+  const injected = injectSettingsIntoPreviewHtml(noExisting, '{"a":1}');
+  assert.ok(injected.includes('window.__PORTAL_SETTINGS__="{\\"a\\":1}";'));
 });
