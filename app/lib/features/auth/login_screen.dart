@@ -69,10 +69,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Icon(
-                          Icons.router_rounded,
-                          size: 52,
-                          color: cs.primary,
+                        Center(
+                          child: ClipOval(
+                            child: Image.asset(
+                              'assets/images/aranestech_logo.png',
+                              width: 72,
+                              height: 72,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Icon(
+                                Icons.router_rounded,
+                                size: 52,
+                                color: cs.primary,
+                              ),
+                            ),
+                          ),
                         ),
                         const SizedBox(height: 12),
                         Text(

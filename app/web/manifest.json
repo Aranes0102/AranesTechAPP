@@ -1,12 +1,11 @@
 {
     "name": "AranesTech ISP",
     "short_name": "AranesTech",
-    "start_url": "/isp-app/",
-    "scope": "/isp-app/",
+    "start_url": ".",
     "display": "standalone",
-    "background_color": "#1565C0",
-    "theme_color": "#1565C0",
-    "description": "AranesTech ISP Field & Harvest Navigator",
+    "background_color": "#0F766E",
+    "theme_color": "#0F766E",
+    "description": "AranesTech ISP Field, Harvest, Billing & SOA Navigator.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

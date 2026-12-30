@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/api/isp_api.dart';
+import '../customers/customers_screen.dart';
 import '../routers/routers_controller.dart';
 import 'clients_controller.dart';
 
@@ -181,6 +182,15 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
       appBar: AppBar(
         title: const Text('Clients'),
         actions: [
+          IconButton(
+            tooltip: 'Customer Accounts (Add / Edit)',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const CustomersScreen(),
+              ),
+            ),
+            icon: const Icon(Icons.manage_accounts_outlined),
+          ),
           IconButton(
             tooltip: 'Refresh clients',
             onPressed: (st.loading || st.routerId == null)

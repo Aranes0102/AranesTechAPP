@@ -8,6 +8,7 @@ import '../../core/location/device_compass.dart';
 import '../../core/location/routing_service.dart';
 import '../../core/models/map_models.dart';
 import '../../core/models/ops_models.dart';
+import '../../core/models/soa_models.dart';
 import '../../core/storage/offline_cache.dart';
 import '../auth/auth_controller.dart';
 import 'map_state.dart';
@@ -405,6 +406,8 @@ class MapController extends Notifier<MapState> {
     }
     return saveTargetCoord(target, GeoCoord(ll.latitude, ll.longitude));
   }
+
+  SoaRecord? takeLastPaymentSoa() => _api.takeLastPaymentSoa();
 
   Future<String?> recordCustomerPayment({
     required String username,

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config.dart';
+import '../models/customer_models.dart';
 import '../models/isp_dashboard_models.dart';
 import '../models/isp_user.dart';
 import '../models/map_models.dart';
@@ -87,6 +88,7 @@ class IspApi {
 
   String? _inMemoryToken;
   String? _lastRefreshedToken;
+  SoaRecord? _lastPaymentSoa;
 
   void setToken(String? token) {
     _inMemoryToken = token;
@@ -96,6 +98,12 @@ class IspApi {
     final t = _lastRefreshedToken;
     _lastRefreshedToken = null;
     return t;
+  }
+
+  SoaRecord? takeLastPaymentSoa() {
+    final r = _lastPaymentSoa;
+    _lastPaymentSoa = null;
+    return r;
   }
 
   void setUnauthorizedHandler(void Function()? handler) {
@@ -1204,6 +1212,7 @@ class IspApi {
     required String username,
     required double amount,
   }) async {
+    _lastPaymentSoa = null;
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '/api/customers/${Uri.encodeComponent(username)}/payment',
@@ -1217,9 +1226,103 @@ class IspApi {
         );
       }
       final data = body['data'] is Map ? body['data'] as Map : const {};
+      if (data['soa'] is Map) {
+        _lastPaymentSoa = SoaRecord.fromJson(
+          Map<String, dynamic>.from(data['soa'] as Map),
+        );
+      }
       final notes = data['notes'];
       if (notes is List && notes.isNotEmpty) return notes.join(' · ');
       return 'Bayad na-record (₱${amount.toStringAsFixed(0)}).';
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  // ===== CUSTOMER ACCOUNTS CRUD (PPPoE / IPoE / Vendo) =====
+
+  Future<List<CustomerAccount>> getCustomers() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/customers',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang customer list.').toString(),
+        );
+      }
+      final list = body['data'];
+      if (list is! List) return const [];
+      return list
+          .whereType<Map>()
+          .map((m) => CustomerAccount.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<CustomerLinkChoice>> getCustomerLinkChoices({
+    required String routerId,
+    required String type,
+  }) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/customers/choices',
+        queryParameters: {'routerId': routerId, 'type': type},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        return const [];
+      }
+      final list = body['data'];
+      if (list is! List) return const [];
+      return list
+          .whereType<Map>()
+          .map((m) => CustomerLinkChoice.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> createCustomer(Map<String, dynamic> payload) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/customers',
+        data: payload,
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-save ang bagong customer.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> updateCustomer(
+    String username,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/customers/${Uri.encodeComponent(username)}',
+        data: payload,
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-update ang customer.').toString(),
+        );
+      }
     } on DioException catch (e) {
       _handleDioError(e);
     }

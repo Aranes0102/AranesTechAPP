@@ -9,6 +9,7 @@ import '../../core/config.dart';
 import '../../core/models/map_models.dart';
 import '../../core/platform/external_nav.dart';
 import '../auth/auth_controller.dart';
+import '../soa/cash_receipt_sheet.dart';
 import 'map_controller.dart';
 import 'map_state.dart';
 import 'widgets/diagnose_sheet.dart';
@@ -580,6 +581,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           amount: chosen,
         );
     if (!mounted) return;
+    if (err == null) {
+      final soa = ref.read(mapControllerProvider.notifier).takeLastPaymentSoa();
+      if (soa != null) {
+        await showCashReceiptSheet(context, ref, soa);
+        return;
+      }
+    }
     messenger.showSnackBar(
       SnackBar(
         content: Text(

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/update/app_update_service.dart';
 import '../auth/auth_controller.dart';
+import '../customers/customers_screen.dart';
 import '../map/map_controller.dart';
 import '../ops/payments_controller.dart';
 import '../ops/payments_screen.dart';
@@ -266,6 +267,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                     ),
                   ],
+                  if (user.canViewPayments || user.isAdmin)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.manage_accounts_outlined),
+                      title: const Text('Customers (Add / Edit & Email)'),
+                      subtitle: const Text('Add/edit PPPoE, IPoE, Vendo & SOA email'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const CustomersScreen(),
+                        ),
+                      ),
+                    ),
                   if (user.canViewPayments) ...[
                     ListTile(
                       contentPadding: EdgeInsets.zero,
