@@ -66,6 +66,7 @@ function createIspPushService(opts) {
     jobDone,
     now = () => Date.now(),
     firebaseAdmin = null,
+    firebaseMessaging = null,
     webPush = null,
     env = process.env,
     logger = () => {},
@@ -92,15 +93,35 @@ function createIspPushService(opts) {
       } else {
         return null;
       }
-      const existing = (firebaseAdmin.apps || []).find((a) => a && a.name === 'isp-push');
-      const app = existing || firebaseAdmin.initializeApp(
-        { credential: firebaseAdmin.credential.cert(certObj) },
-        'isp-push'
-      );
-      fcmMessaging = app.messaging();
-    } catch (_e) {
+      const apps = typeof firebaseAdmin.getApps === 'function'
+        ? firebaseAdmin.getApps()
+        : (Array.isArray(firebaseAdmin.apps) ? firebaseAdmin.apps : []);
+      const existing = apps.find((a) => a && a.name === 'isp-push');
+      let app = existing;
+      if (!app) {
+        const certFn = typeof firebaseAdmin.cert === 'function'
+          ? firebaseAdmin.cert
+          : (firebaseAdmin.credential && typeof firebaseAdmin.credential.cert === 'function'
+              ? firebaseAdmin.credential.cert.bind(firebaseAdmin.credential)
+              : null);
+        if (!certFn) {
+          throw new Error('firebase-admin cert() API unavailable');
+        }
+        app = firebaseAdmin.initializeApp(
+          { credential: certFn(certObj) },
+          'isp-push'
+        );
+      }
+      if (typeof app.messaging === 'function') {
+        fcmMessaging = app.messaging();
+      } else {
+        const messagingMod = firebaseMessaging || require('firebase-admin/messaging');
+        fcmMessaging = messagingMod.getMessaging(app);
+      }
+    } catch (err) {
       fcmMessaging = null;
-      logger('isp-push: failed to initialize FCM');
+      const reason = (err && err.message) ? String(err.message) : 'unknown error';
+      logger(`isp-push: failed to initialize FCM: ${reason}`);
     }
     return fcmMessaging;
   }
@@ -285,6 +306,7 @@ function createIspPushService(opts) {
               (err) => {
                 failed += 1;
                 const code = String((err && err.code) || '');
+                logger(`isp-push: FCM send failed (${code || 'unknown'})`);
                 if (
                   code.includes('registration-token-not-registered') ||
                   code.includes('invalid-registration-token') ||
@@ -316,6 +338,7 @@ function createIspPushService(opts) {
               (err) => {
                 failed += 1;
                 const sc = Number(err && err.statusCode);
+                logger(`isp-push: Web Push send failed (status=${Number.isFinite(sc) ? sc : 'unknown'})`);
                 if (sc === 404 || sc === 410) {
                   entry.webSubs = (entry.webSubs || []).filter((s) => s && s.endpoint !== sub.endpoint);
                   pruned += 1;

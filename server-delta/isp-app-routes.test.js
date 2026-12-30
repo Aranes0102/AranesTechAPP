@@ -653,6 +653,56 @@ test('isp-push-service registers devices, enforces prefs, prunes dead tokens, an
   assert.equal(d2.reason, 'already_sent');
 });
 
+test('isp-push-service supports firebase-admin v14 modular API', async () => {
+  const kv = new Map();
+  const dbStore = {
+    loadJSON: (k, d) => (kv.has(k) ? JSON.parse(kv.get(k)) : d),
+    saveJSON: (k, v) => kv.set(k, JSON.stringify(v)),
+  };
+
+  const sent = [];
+  const logs = [];
+  const apps = [];
+  const fakeAdminV14 = {
+    getApps: () => apps,
+    cert: (o) => ({ certObj: o }),
+    initializeApp: (opts, name) => {
+      const app = { name, opts };
+      apps.push(app);
+      return app;
+    },
+  };
+  const fakeMessagingMod = {
+    getMessaging: (app) => {
+      assert.equal(app.name, 'isp-push');
+      return {
+        send: async (msg) => {
+          sent.push(msg);
+          return 'projects/test/messages/1';
+        },
+      };
+    },
+  };
+
+  const push = createIspPushService({
+    dbStore,
+    loadUsers: () => [{ username: 'admin', role: 'admin', owner: 'admin', status: 'active' }],
+    firebaseAdmin: fakeAdminV14,
+    firebaseMessaging: fakeMessagingMod,
+    env: { FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ project_id: 'test-v14' }) },
+    logger: (m) => logs.push(m),
+  });
+
+  assert.equal(push.registerDevice('admin', { platform: 'android', token: 'tok-v14' }).ok, true);
+  assert.equal(push.getConfigForUser('admin').fcmEnabled, true);
+  const res = await push.sendToUsers(['admin'], { title: 'Test', body: 'Hello' });
+  assert.equal(res.sent, 1);
+  assert.equal(res.failed, 0);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].token, 'tok-v14');
+  assert.equal(logs.length, 0);
+});
+
 test('permanent token never expires and supports per-device logout & password change revocation', async () => {
   const h = createHarness();
   const loginA = await h.call('POST', '/api/isp-app/login', { body: { username: 'admin', password: 'admin' } });
