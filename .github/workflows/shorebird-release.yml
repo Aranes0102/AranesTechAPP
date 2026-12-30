@@ -4,14 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Version name (e.g. 1.0.0)'
+        description: 'Version name (e.g. 1.0.3)'
         required: true
-        default: '1.0.0'
+        default: '1.0.3'
         type: string
       build_number:
         description: 'Build number / versionCode (integer, always increment)'
         required: true
-        default: '1'
+        default: '4'
         type: string
       min_build:
         description: 'Minimum supported build (set higher to force update)'
@@ -21,7 +21,7 @@ on:
       changelog:
         description: 'Short changelog shown in the app and download page'
         required: false
-        default: 'Production release'
+        default: 'Google Sign-In, SOA PDF & 58mm Thermal Printer, Customer CRUD, Job Dispatch, QR/VPN Approvals, Offline Queue'
         type: string
 
 jobs:
