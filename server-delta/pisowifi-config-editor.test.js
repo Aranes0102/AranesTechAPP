@@ -122,6 +122,33 @@ test('validateVendoRow validates required fields, IPv4, and interfaceName', () =
     true
   );
 
+  // Optional :port (e.g. :8989 for Kiosk)
+  assert.equal(
+    validateVendoRow({
+      ssid: 'WiFi1',
+      vendoName: 'Vendo Kiosk',
+      vendoIp: '10.10.20.5:8989',
+      interfaceName: 'vlan13',
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateVendoRow({ ssid: 'WiFi1', vendoName: 'V1', vendoIp: '10.10.20.5:0', interfaceName: 'vlan13' }).ok,
+    false
+  );
+  assert.equal(
+    validateVendoRow({ ssid: 'WiFi1', vendoName: 'V1', vendoIp: '10.10.20.5:70000', interfaceName: 'vlan13' }).ok,
+    false
+  );
+  assert.equal(
+    validateVendoRow({ ssid: 'WiFi1', vendoName: 'V1', vendoIp: '10.10.20.5:abc', interfaceName: 'vlan13' }).ok,
+    false
+  );
+  assert.equal(
+    validateVendoRow({ ssid: 'WiFi1', vendoName: 'V1', vendoIp: '999.1.1.1:8989', interfaceName: 'vlan13' }).ok,
+    false
+  );
+
   assert.equal(
     validateVendoRow({ ssid: 'WiFi1', vendoName: 'V1', vendoIp: '999.1.1.1', interfaceName: 'vlan13' }).ok,
     false

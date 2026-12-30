@@ -96,6 +96,19 @@
     });
   }
 
+  function isValidVendoIp(val) {
+    const s = String(val || '').trim();
+    if (!s) return false;
+    const m = s.match(/^(\d{1,3}(?:\.\d{1,3}){3})(?::(\d{1,5}))?$/);
+    if (!m) return false;
+    if (!isValidIpv4(m[1])) return false;
+    if (m[2] !== undefined) {
+      const port = Number(m[2]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+    }
+    return true;
+  }
+
   function parseShopSlug(input) {
     let raw = String(input == null ? '' : input).trim();
     if (!raw) return '';
@@ -140,8 +153,8 @@
     if (!vendoName || vendoName.length > 64) {
       return { ok: false, error: 'Kailangan ng Vendo Name (hanggang 64 characters).' };
     }
-    if (!isValidIpv4(vendoIp)) {
-      return { ok: false, error: 'Invalid Vendo IP ("' + vendoIp + '"). Hal: 10.10.20.5' };
+    if (!isValidVendoIp(vendoIp)) {
+      return { ok: false, error: 'Invalid Vendo IP ("' + vendoIp + '"). Hal: 10.10.20.5 o 10.10.20.5:8989' };
     }
     if (!/^[A-Za-z0-9_.-]{1,32}$/.test(interfaceName)) {
       return { ok: false, error: 'Invalid Interface Name ("' + interfaceName + '"). Walang espasyo.' };
@@ -640,7 +653,7 @@
           <div class="two">
             <div>
               <label style="font-weight:400;font-size:12px">Vendo IP</label>
-              <input data-vendo-field="vendoIp" data-idx="${i}" value="${esc(v.vendoIp || '')}" placeholder="10.10.20.5" />
+              <input data-vendo-field="vendoIp" data-idx="${i}" value="${esc(v.vendoIp || '')}" placeholder="10.10.20.5 o 10.10.20.5:8989" />
             </div>
             <div>
               <label style="font-weight:400;font-size:12px">Interface Name</label>
