@@ -11,7 +11,13 @@ const {
   extractRouterInterfaces,
   buildInterfaceOptions,
   injectSettingsIntoPreviewHtml,
+  parseShopSlug,
+  normalizeShopConfig,
 } = require('./public/pisowifi-config-editor.js');
+const {
+  SHOP_WIDGET_MARKER,
+  patchPortalHtmlWithShopWidget,
+} = require('./portal-shop-widget.js');
 
 test('parseSettingsJson parses valid JSON objects and rejects invalid input', () => {
   const ok = parseSettingsJson(JSON.stringify(DEFAULT_SETTINGS_JSON));
@@ -197,4 +203,86 @@ test('injectSettingsIntoPreviewHtml replaces __PORTAL_SETTINGS__ safely and roun
   const noExisting = '<html><head></head><body>Hello</body></html>';
   const injected = injectSettingsIntoPreviewHtml(noExisting, '{"a":1}');
   assert.ok(injected.includes('window.__PORTAL_SETTINGS__="{\\"a\\":1}";'));
+
+  const withIface = injectSettingsIntoPreviewHtml(
+    '<html><head></head><body data-interface="bridgehs">Portal</body></html>',
+    '{"a":1}',
+    'vlan13'
+  );
+  assert.ok(withIface.includes('data-interface="vlan13"'));
+});
+
+test('parseShopSlug, normalizeShopConfig, and mergeSettingsJson handle per-vendo shop config cleanly', () => {
+  assert.equal(parseShopSlug('pancitan'), 'pancitan');
+  assert.equal(parseShopSlug('https://shop.aranestech.com/pancitan'), 'pancitan');
+  assert.equal(parseShopSlug('https://shop.aranestech.com/pancitan/?ref=wifi#top'), 'pancitan');
+  assert.equal(parseShopSlug('bad slug!'), '');
+  assert.equal(parseShopSlug(''), '');
+
+  assert.equal(normalizeShopConfig({ enabled: false, slug: 'pancitan' }), null);
+  assert.deepEqual(
+    normalizeShopConfig({ enabled: true, slug: 'https://shop.aranestech.com/pancitan' }),
+    {
+      enabled: true,
+      slug: 'pancitan',
+      url: 'https://shop.aranestech.com/pancitan',
+      showMenuPreview: true,
+    }
+  );
+
+  const mergedOn = mergeSettingsJson(
+    { VendoAddresses: [{ ssid: 'A', vendoName: 'V1', vendoIp: '10.0.0.2', interfaceName: 'vlan1', keep: 1 }] },
+    {
+      VendoAddresses: [
+        {
+          ssid: 'A',
+          vendoName: 'V1',
+          vendoIp: '10.0.0.2',
+          interfaceName: 'vlan1',
+          shop: { enabled: true, slug: 'pancitan', url: 'https://shop.aranestech.com/pancitan', showMenuPreview: false },
+        },
+      ],
+    }
+  );
+  assert.equal(mergedOn.VendoAddresses[0].keep, 1);
+  assert.deepEqual(mergedOn.VendoAddresses[0].shop, {
+    enabled: true,
+    slug: 'pancitan',
+    url: 'https://shop.aranestech.com/pancitan',
+    showMenuPreview: false,
+  });
+
+  const mergedOff = mergeSettingsJson(mergedOn, {
+    VendoAddresses: [
+      {
+        ssid: 'A',
+        vendoName: 'V1',
+        vendoIp: '10.0.0.2',
+        interfaceName: 'vlan1',
+        shop: { enabled: false },
+      },
+    ],
+  });
+  assert.equal('shop' in mergedOff.VendoAddresses[0], false);
+});
+
+test('patchPortalHtmlWithShopWidget inserts right after btn-group and is idempotent', () => {
+  const sample = `<!DOCTYPE html>
+<html>
+<body id="body" data-interface="$(interface-name)">
+  <div class="row">
+    <div class="btn-group">
+      <div class="input-group"><button id="submit">Go</button></div>
+    </div>
+    <footer>Foot</footer>
+  </div>
+</body>
+</html>`;
+  const once = patchPortalHtmlWithShopWidget(sample);
+  assert.equal(once.split(SHOP_WIDGET_MARKER).length - 1, 1);
+  assert.ok(once.indexOf(SHOP_WIDGET_MARKER) > once.indexOf('id="submit"'));
+  assert.ok(once.indexOf(SHOP_WIDGET_MARKER) < once.indexOf('<footer>'));
+
+  const twice = patchPortalHtmlWithShopWidget(once);
+  assert.equal(twice.split(SHOP_WIDGET_MARKER).length - 1, 1);
 });

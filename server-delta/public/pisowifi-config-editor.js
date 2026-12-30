@@ -10,6 +10,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  const SHOP_BASE_URL = 'https://shop.aranestech.com';
+
   const DEFAULT_SETTINGS_JSON = {
     AranesTechConfig: {
       routerKey: '',
@@ -94,6 +96,37 @@
     });
   }
 
+  function parseShopSlug(input) {
+    let raw = String(input == null ? '' : input).trim();
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) {
+      const m = raw.match(/^https?:\/\/[^/]+\/([^/?#]+)/i);
+      raw = m ? m[1] : '';
+    } else if (/^shop\.aranestech\.com\//i.test(raw)) {
+      raw = raw.replace(/^shop\.aranestech\.com\//i, '').split(/[/?#]/)[0];
+    }
+    raw = raw.replace(/^\/+|\/+$/g, '').split('?')[0].split('#')[0];
+    if (!/^[a-z0-9-]+$/i.test(raw)) return '';
+    return raw.toLowerCase();
+  }
+
+  function normalizeShopConfig(shop) {
+    if (!shop || typeof shop !== 'object') return null;
+    if (shop.enabled !== true) return null;
+    const slug = parseShopSlug(shop.slug || shop.url || '');
+    if (!slug) return null;
+    const rawUrl = String(shop.url || '').trim();
+    const url = /^https?:\/\//i.test(rawUrl)
+      ? rawUrl
+      : (SHOP_BASE_URL + '/' + slug);
+    return {
+      enabled: true,
+      slug,
+      url,
+      showMenuPreview: shop.showMenuPreview !== false,
+    };
+  }
+
   function validateVendoRow(row) {
     const o = row && typeof row === 'object' ? row : {};
     const ssid = String(o.ssid || '').trim();
@@ -112,6 +145,12 @@
     }
     if (!/^[A-Za-z0-9_.-]{1,32}$/.test(interfaceName)) {
       return { ok: false, error: 'Invalid Interface Name ("' + interfaceName + '"). Walang espasyo.' };
+    }
+    if (o.shop && o.shop.enabled === true) {
+      const slug = parseShopSlug(o.shop.slug || o.shop.url || '');
+      if (!slug) {
+        return { ok: false, error: 'Pumili ng Shop o maglagay ng valid shop link/slug (hal. pancitan).' };
+      }
     }
     return {
       ok: true,
@@ -172,6 +211,14 @@
         prev.vendoName = String(r.vendoName || '').trim();
         prev.vendoIp = String(r.vendoIp || '').trim();
         prev.interfaceName = String(r.interfaceName || '').trim();
+        if (Object.prototype.hasOwnProperty.call(r, 'shop')) {
+          const normShop = normalizeShopConfig(r.shop);
+          if (normShop) {
+            prev.shop = normShop;
+          } else {
+            delete prev.shop;
+          }
+        }
         return prev;
       });
     }
@@ -248,20 +295,34 @@
     return opts;
   }
 
-  function injectSettingsIntoPreviewHtml(previewHtml, settingsJsonString) {
-    const html = String(previewHtml == null ? '' : previewHtml);
+  function injectSettingsIntoPreviewHtml(previewHtml, settingsJsonString, previewIface) {
+    let html = String(previewHtml == null ? '' : previewHtml);
     const safeLiteral = JSON.stringify(String(settingsJsonString == null ? '{}' : settingsJsonString))
       .replace(/<\//g, '<\\/');
     const replacement = 'window.__PORTAL_SETTINGS__=' + safeLiteral + ';';
     const existingRe = /window\.__PORTAL_SETTINGS__\s*=\s*"(?:\\.|[^"\\])*"\s*;?/;
     if (existingRe.test(html)) {
-      return html.replace(existingRe, () => replacement);
+      html = html.replace(existingRe, () => replacement);
+    } else {
+      const scriptTag = '<script>' + replacement + '</' + 'script>\n';
+      if (/<head[^>]*>/i.test(html)) {
+        html = html.replace(/<head([^>]*)>/i, (m, attrs) => '<head' + attrs + '>\n' + scriptTag);
+      } else {
+        html = scriptTag + html;
+      }
     }
-    const scriptTag = '<script>' + replacement + '</' + 'script>\n';
-    if (/<head[^>]*>/i.test(html)) {
-      return html.replace(/<head([^>]*)>/i, (m, attrs) => '<head' + attrs + '>\n' + scriptTag);
+
+    const iface = String(previewIface == null ? '' : previewIface).trim();
+    if (iface) {
+      const escapedIface = iface
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      html = html.replace(/data-interface="[^"]*"/i, () => 'data-interface="' + escapedIface + '"');
     }
-    return scriptTag + html;
+
+    return html;
   }
 
   // -------------------------------------------------------------------------
@@ -274,12 +335,17 @@
       hasLoaded: false,
       vendos: [],
       customIfaceIdx: {},
+      customShopIdx: {},
       interfaces: [],
+      shops: [],
       portals: [],
       selectedPortalId: '',
+      previewVendoIdx: 0,
       portalPreviewCache: {},
       previewTimer: null,
       sending: false,
+      pushingPortal: false,
+      updatingWalled: false,
     };
 
     function el(id) { return document.getElementById(id); }
@@ -351,6 +417,23 @@
       }
     }
 
+    function renderPreviewVendoSelector() {
+      const sel = el('pwPreviewVendoSelect');
+      if (!sel) return;
+      if (!state.vendos.length) {
+        sel.innerHTML = '<option value="0">Default (bridgehs)</option>';
+        state.previewVendoIdx = 0;
+        return;
+      }
+      if (state.previewVendoIdx >= state.vendos.length) state.previewVendoIdx = 0;
+      sel.innerHTML = state.vendos.map((v, i) => {
+        const label = 'Vendo #' + (i + 1) + ' — ' + (v.vendoName || 'Unnamed') +
+          (v.interfaceName ? ' (' + v.interfaceName + ')' : '') +
+          (v.shop && v.shop.enabled ? ' 🍽️' : '');
+        return '<option value="' + i + '"' + (i === state.previewVendoIdx ? ' selected' : '') + '>' + esc(label) + '</option>';
+      }).join('');
+    }
+
     function renderPortalPreviewNow() {
       const iframe = el('pwPreviewIframe');
       if (!iframe) return;
@@ -358,25 +441,26 @@
       if (!pid || !state.portalPreviewCache[pid]) return;
       const merged = mergeSettingsJson(state.baseObj, readFormEdits());
       const jsonStr = JSON.stringify(merged, null, 4);
-      const html = injectSettingsIntoPreviewHtml(state.portalPreviewCache[pid], jsonStr);
+      const pv = state.vendos[state.previewVendoIdx];
+      const previewIface = (pv && pv.interfaceName) ? pv.interfaceName : '';
+      const html = injectSettingsIntoPreviewHtml(state.portalPreviewCache[pid], jsonStr, previewIface);
       iframe.srcdoc = html;
       const p = state.portals.find((x) => x.id === pid);
       setPreviewStatus(
-        'Live preview: ' + ((p && p.name) || 'Portal') + ' (375×667)',
+        'Live preview: ' + ((p && p.name) || 'Portal') +
+        (previewIface ? (' · ' + previewIface) : '') +
+        ' (375×667)',
         'ok'
       );
     }
 
     function schedulePortalPreviewUpdate() {
+      renderPreviewVendoSelector();
       if (state.previewTimer) clearTimeout(state.previewTimer);
       state.previewTimer = setTimeout(() => {
         state.previewTimer = null;
         renderPortalPreviewNow();
       }, 250);
-    }
-
-    function updateThemePreview() {
-      schedulePortalPreviewUpdate();
     }
 
     async function loadPortalPreviewHtml(portalId, forceRefresh) {
@@ -437,6 +521,20 @@
       }
     }
 
+    async function loadShopsList() {
+      try {
+        const resp = await fetch(SHOP_BASE_URL + '/api/public/stores');
+        const r = await resp.json();
+        const list = (r && Array.isArray(r.stores)) ? r.stores : [];
+        if (list.length) {
+          state.shops = list;
+          renderVendos();
+        }
+      } catch (_) {
+        // Fallback: manual custom slug/URL remains available
+      }
+    }
+
     async function loadRouterInterfaces() {
       const btn = el('pwRefreshIfacesBtn');
       if (btn) {
@@ -471,9 +569,32 @@
       }
     }
 
+    function findShopBySlug(slug) {
+      const clean = parseShopSlug(slug);
+      if (!clean) return null;
+      return state.shops.find((s) => s && String(s.store_slug || '').toLowerCase() === clean) || null;
+    }
+
+    function buildShopSwatchHtml(slug) {
+      const found = findShopBySlug(slug);
+      if (!found) {
+        return slug
+          ? '<span style="font-size:11px;color:var(--muted,#64748b)">Automatic ang kulay at menu mula sa <b>' + esc(SHOP_BASE_URL + '/' + slug) + '</b>.</span>'
+          : '<span style="font-size:11px;color:var(--muted,#64748b)">Pumili ng tindahan o mag-paste ng shop link/slug.</span>';
+      }
+      const p = found.primary_color || (found.theme_config && found.theme_config.primary_color) || '#c2410c';
+      const sec = found.secondary_color || (found.theme_config && found.theme_config.secondary_color) || '#7c2d12';
+      return '<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px">' +
+        '<span style="display:inline-block;width:28px;height:14px;border-radius:999px;background:linear-gradient(135deg,' + esc(p) + ',' + esc(sec) + ');border:1px solid rgba(0,0,0,0.18)"></span>' +
+        '<span style="font-size:11px;font-weight:600">' + esc(found.store_name) + '</span>' +
+        '<span style="font-size:11px;color:var(--muted,#64748b)">· Automatic theme color (' + esc(p) + ')</span>' +
+      '</div>';
+    }
+
     function renderVendos() {
       const host = el('pwVendoList');
       if (!host) return;
+      renderPreviewVendoSelector();
       if (!state.vendos.length) {
         host.innerHTML = '<div class="hint" style="margin:6px 0">Walang vendo entry. I-click ang <b>+ Add Vendo</b> para magdagdag.</div>';
         return;
@@ -485,6 +606,20 @@
           '<option value="' + esc(o.value) + '"' + (!isCustom && o.value === v.interfaceName ? ' selected' : '') + '>' +
           esc(o.label) + '</option>'
         )).join('') + '<option value="__custom__"' + (isCustom ? ' selected' : '') + '>+ Custom / Manual...</option>';
+
+        const shop = (v.shop && typeof v.shop === 'object') ? v.shop : { enabled: false, slug: '', url: '', showMenuPreview: true };
+        const shopEnabled = shop.enabled === true;
+        const curSlug = parseShopSlug(shop.slug || shop.url || '');
+        const matchedShop = findShopBySlug(curSlug);
+        const isCustomShop = !!state.customShopIdx[i] || !state.shops.length || (curSlug && !matchedShop);
+        const shopOptionsHtml =
+          '<option value="">-- Pumili ng tindahan --</option>' +
+          state.shops.map((s) => (
+            '<option value="' + esc(s.store_slug) + '"' + (!isCustomShop && s.store_slug === curSlug ? ' selected' : '') + '>' +
+            esc(s.store_name) + ' (' + esc(s.store_slug) + ')' +
+            '</option>'
+          )).join('') +
+          '<option value="__custom__"' + (isCustomShop ? ' selected' : '') + '>+ Custom Link / Slug...</option>';
 
         return `
         <div class="card" style="padding:10px;margin:8px 0;border:1px solid var(--border, #cbd5e1)" data-vendo-idx="${i}">
@@ -513,6 +648,31 @@
                 ${selectHtml}
               </select>
               <input data-vendo-iface-custom data-idx="${i}" value="${esc(v.interfaceName || '')}" placeholder="hal. Bridgehotspot o vlan13" style="margin-top:6px;display:${isCustom ? '' : 'none'}" />
+            </div>
+          </div>
+          <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border, #cbd5e1)">
+            <label style="display:flex;align-items:center;gap:6px;margin:0;font-size:12.5px;font-weight:600">
+              <input type="checkbox" data-vendo-shop-enabled data-idx="${i}" style="width:auto;margin:0"${shopEnabled ? ' checked' : ''} />
+              Enable Dedicated Shop Button (shop.aranestech.com)
+            </label>
+            <div data-vendo-shop-body="${i}" style="margin-top:8px;display:${shopEnabled ? '' : 'none'}">
+              <div class="two">
+                <div>
+                  <label style="font-weight:400;font-size:12px">Tindahan (Store Dropdown)</label>
+                  <select data-vendo-shop-select data-idx="${i}" style="width:100%">
+                    ${shopOptionsHtml}
+                  </select>
+                </div>
+                <div style="display:${isCustomShop ? '' : 'none'}" data-vendo-shop-custom-wrap="${i}">
+                  <label style="font-weight:400;font-size:12px">Shop Link o Slug</label>
+                  <input data-vendo-shop-custom data-idx="${i}" value="${esc(shop.url || shop.slug || '')}" placeholder="https://shop.aranestech.com/pancitan o pancitan" />
+                </div>
+              </div>
+              <label style="display:flex;align-items:center;gap:6px;margin:6px 0 4px;font-size:12px;font-weight:500">
+                <input type="checkbox" data-vendo-shop-menu data-idx="${i}" style="width:auto;margin:0"${shop.showMenuPreview !== false ? ' checked' : ''} />
+                Show Live Menu Preview (top 4 available items)
+              </label>
+              <div data-vendo-shop-swatch="${i}">${buildShopSwatchHtml(curSlug)}</div>
             </div>
           </div>
         </div>
@@ -563,11 +723,83 @@
         });
       });
 
+      host.querySelectorAll('[data-vendo-shop-enabled]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const idx = Number(chk.getAttribute('data-idx'));
+          if (!state.vendos[idx]) return;
+          if (!state.vendos[idx].shop || typeof state.vendos[idx].shop !== 'object') {
+            state.vendos[idx].shop = { enabled: false, slug: '', url: '', showMenuPreview: true };
+          }
+          state.vendos[idx].shop.enabled = chk.checked;
+          if (chk.checked && !state.vendos[idx].shop.slug && state.shops.length) {
+            state.vendos[idx].shop.slug = state.shops[0].store_slug;
+            state.vendos[idx].shop.url = SHOP_BASE_URL + '/' + state.shops[0].store_slug;
+          }
+          renderVendos();
+          schedulePortalPreviewUpdate();
+        });
+      });
+
+      host.querySelectorAll('[data-vendo-shop-select]').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          const idx = Number(sel.getAttribute('data-idx'));
+          if (!state.vendos[idx]) return;
+          if (!state.vendos[idx].shop) {
+            state.vendos[idx].shop = { enabled: true, slug: '', url: '', showMenuPreview: true };
+          }
+          const customWrap = host.querySelector('[data-vendo-shop-custom-wrap="' + idx + '"]');
+          const swatch = host.querySelector('[data-vendo-shop-swatch="' + idx + '"]');
+          if (sel.value === '__custom__') {
+            state.customShopIdx[idx] = true;
+            if (customWrap) customWrap.style.display = '';
+          } else {
+            state.customShopIdx[idx] = false;
+            const slug = parseShopSlug(sel.value);
+            state.vendos[idx].shop.slug = slug;
+            state.vendos[idx].shop.url = slug ? (SHOP_BASE_URL + '/' + slug) : '';
+            if (customWrap) customWrap.style.display = 'none';
+            if (swatch) swatch.innerHTML = buildShopSwatchHtml(slug);
+            schedulePortalPreviewUpdate();
+          }
+        });
+      });
+
+      host.querySelectorAll('[data-vendo-shop-custom]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          const idx = Number(inp.getAttribute('data-idx'));
+          if (!state.vendos[idx]) return;
+          if (!state.vendos[idx].shop) {
+            state.vendos[idx].shop = { enabled: true, slug: '', url: '', showMenuPreview: true };
+          }
+          const slug = parseShopSlug(inp.value);
+          state.vendos[idx].shop.slug = slug;
+          state.vendos[idx].shop.url = /^https?:\/\//i.test(inp.value.trim())
+            ? inp.value.trim()
+            : (slug ? (SHOP_BASE_URL + '/' + slug) : '');
+          const swatch = host.querySelector('[data-vendo-shop-swatch="' + idx + '"]');
+          if (swatch) swatch.innerHTML = buildShopSwatchHtml(slug);
+          schedulePortalPreviewUpdate();
+        });
+      });
+
+      host.querySelectorAll('[data-vendo-shop-menu]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          const idx = Number(chk.getAttribute('data-idx'));
+          if (!state.vendos[idx]) return;
+          if (!state.vendos[idx].shop) {
+            state.vendos[idx].shop = { enabled: false, slug: '', url: '', showMenuPreview: true };
+          }
+          state.vendos[idx].shop.showMenuPreview = chk.checked;
+          schedulePortalPreviewUpdate();
+        });
+      });
+
       host.querySelectorAll('[data-remove-vendo]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const idx = Number(btn.getAttribute('data-remove-vendo'));
           state.vendos.splice(idx, 1);
           state.customIfaceIdx = {};
+          state.customShopIdx = {};
           renderVendos();
           schedulePortalPreviewUpdate();
         });
@@ -598,6 +830,14 @@
           vendoName: v.vendoName || '',
           vendoIp: v.vendoIp || '',
           interfaceName: v.interfaceName || '',
+          shop: (v.shop && v.shop.enabled === true)
+            ? {
+                enabled: true,
+                slug: parseShopSlug(v.shop.slug || v.shop.url || ''),
+                url: v.shop.url || (parseShopSlug(v.shop.slug || '') ? (SHOP_BASE_URL + '/' + parseShopSlug(v.shop.slug || '')) : ''),
+                showMenuPreview: v.shop.showMenuPreview !== false,
+              }
+            : { enabled: false },
         })),
         custom_theme: {
           background: el('pwThBg') ? el('pwThBg').value : '#133467',
@@ -612,6 +852,7 @@
       state.baseObj = deepClone(obj || {});
       state.hasLoaded = true;
       state.customIfaceIdx = {};
+      state.customShopIdx = {};
       const at = state.baseObj.AranesTechConfig || {};
       const st = state.baseObj.Settings || {};
       const th = state.baseObj.custom_theme || {};
@@ -632,12 +873,16 @@
       if (el('pwSetCustomTheme')) el('pwSetCustomTheme').checked = st.custom_theme !== false;
 
       state.vendos = Array.isArray(state.baseObj.VendoAddresses)
-        ? state.baseObj.VendoAddresses.map((v) => ({
-            ssid: (v && v.ssid) || '',
-            vendoName: (v && v.vendoName) || '',
-            vendoIp: (v && v.vendoIp) || '',
-            interfaceName: (v && v.interfaceName) || '',
-          }))
+        ? state.baseObj.VendoAddresses.map((v) => {
+            const normShop = v && v.shop ? normalizeShopConfig(v.shop) : null;
+            return {
+              ssid: (v && v.ssid) || '',
+              vendoName: (v && v.vendoName) || '',
+              vendoIp: (v && v.vendoIp) || '',
+              interfaceName: (v && v.interfaceName) || '',
+              shop: normShop || { enabled: false, slug: '', url: '', showMenuPreview: true },
+            };
+          })
         : [];
       renderVendos();
 
@@ -758,6 +1003,83 @@
         if (sendBtn) {
           sendBtn.disabled = false;
           sendBtn.textContent = 'Run / Send settings.json to MikroTik';
+        }
+      }
+    }
+
+    async function pushPortalHtmlToMikrotik() {
+      if (state.pushingPortal) return;
+      const pid = state.selectedPortalId;
+      if (!pid) {
+        notify('Pumili muna ng portal theme sa Live Portal Preview.', 'err');
+        return;
+      }
+      const portal = state.portals.find((x) => x.id === pid);
+      const pName = (portal && portal.name) || 'Portal';
+      if (!window.confirm('I-push ang updated portal.html (' + pName + ') sa MikroTik router? Papalitan nito ang portal.html sa configured directory (may Shop Button widget).')) {
+        return;
+      }
+      const btn = el('pwPushPortalBtn');
+      state.pushingPortal = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Pushing portal.html...';
+      }
+      try {
+        const resp = await fetch('/api/files/pisowifi/push-portal', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ portalId: pid }),
+        });
+        const r = await resp.json();
+        if (r && r.success) {
+          notify('Na-push ang updated portal.html (' + pName + ') sa ' + ((r.data && r.data.path) || 'MikroTik') + '!', 'ok');
+        } else {
+          notify((r && r.error) || 'Nabigo ang pag-push ng portal.html.', 'err');
+        }
+      } catch (e) {
+        notify('Error: ' + ((e && e.message) ? e.message : 'network error'), 'err');
+      } finally {
+        state.pushingPortal = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Push portal.html to MikroTik';
+        }
+      }
+    }
+
+    async function openWalledGarden() {
+      if (state.updatingWalled) return;
+      if (!window.confirm('Buksan ang Walled Garden sa MikroTik (kasama ang shop.aranestech.com) para makapag-order ang customer kahit walang WiFi time?')) {
+        return;
+      }
+      const btn = el('pwOpenWalledBtn');
+      state.updatingWalled = true;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Updating Walled Garden...';
+      }
+      try {
+        const resp = await fetch('/api/hotspot/walled-garden', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const r = await resp.json();
+        if (r && r.success) {
+          const added = (r.data && Array.isArray(r.data.added)) ? r.data.added.length : 0;
+          const addedIp = (r.data && Array.isArray(r.data.addedIp)) ? r.data.addedIp.length : 0;
+          notify('Walled Garden updated! (+'+ added + ' host, +' + addedIp + ' IP)', 'ok');
+        } else {
+          notify((r && r.error) || 'Nabigo ang pag-update ng Walled Garden.', 'err');
+        }
+      } catch (e) {
+        notify('Error: ' + ((e && e.message) ? e.message : 'network error'), 'err');
+      } finally {
+        state.updatingWalled = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Buksan Walled Garden (incl. shop)';
         }
       }
     }
@@ -892,8 +1214,11 @@
               <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
                 <strong style="font-size:13px">Live Portal Preview (Cellphone View)</strong>
                 <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
-                  <select id="pwPreviewPortalSelect" style="width:auto;min-width:210px">
+                  <select id="pwPreviewPortalSelect" style="width:auto;min-width:190px">
                     <option value="">Naglo-load ng themes...</option>
+                  </select>
+                  <select id="pwPreviewVendoSelect" style="width:auto;min-width:190px">
+                    <option value="0">Vendo #1</option>
                   </select>
                   <button type="button" id="pwRefreshPreviewBtn" class="btn-ghost btn-sm">Refresh Preview</button>
                 </div>
@@ -904,7 +1229,7 @@
                   <div style="width:92px;height:6px;border-radius:999px;background:#374151;margin:2px auto 10px"></div>
                   <iframe
                     id="pwPreviewIframe"
-                    sandbox="allow-scripts allow-forms allow-modals"
+                    sandbox="allow-scripts allow-forms allow-modals allow-popups"
                     title="Portal Cellphone Preview"
                     style="width:100%;height:667px;border:0;border-radius:18px;background:#ffffff;display:block"
                   ></iframe>
@@ -913,9 +1238,17 @@
             </div>
           </div>
 
-          <button type="button" id="pwSendToMtBtn" class="btn-primary" style="width:100%;margin-top:4px;margin-bottom:8px">
-            Run / Send settings.json to MikroTik
-          </button>
+          <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:4px;margin-bottom:8px">
+            <button type="button" id="pwSendToMtBtn" class="btn-primary" style="flex:1;min-width:220px">
+              Run / Send settings.json to MikroTik
+            </button>
+            <button type="button" id="pwPushPortalBtn" class="btn-ghost" style="flex:none">
+              Push portal.html to MikroTik
+            </button>
+            <button type="button" id="pwOpenWalledBtn" class="btn-ghost" style="flex:none">
+              Buksan Walled Garden (incl. shop)
+            </button>
+          </div>
         </div>
       `;
 
@@ -968,6 +1301,7 @@
           vendoName: '',
           vendoIp: '',
           interfaceName: state.interfaces[0] || 'Bridgehotspot',
+          shop: { enabled: false, slug: '', url: '', showMenuPreview: true },
         });
         renderVendos();
         schedulePortalPreviewUpdate();
@@ -979,11 +1313,18 @@
         if (pid) loadPortalPreviewHtml(pid, false);
       });
 
+      el('pwPreviewVendoSelect').addEventListener('change', (ev) => {
+        state.previewVendoIdx = Number(ev.target.value) || 0;
+        renderPortalPreviewNow();
+      });
+
       el('pwRefreshPreviewBtn').addEventListener('click', () => {
         loadPortalsForPreview(true);
       });
 
       el('pwSendToMtBtn').addEventListener('click', sendToMikrotik);
+      el('pwPushPortalBtn').addEventListener('click', pushPortalHtmlToMikrotik);
+      el('pwOpenWalledBtn').addEventListener('click', openWalledGarden);
 
       bindColorPair('pwThBg', 'pwThBgPick', '#133467');
       bindColorPair('pwThContainer', 'pwThContainerPick', '#ffffff');
@@ -1000,6 +1341,7 @@
         setStatus('I-click ang "Refresh" o "Reload from MikroTik" para basahin ang settings.json.', 'info');
       }
       loadRouterInterfaces();
+      loadShopsList();
       loadPortalsForPreview(false);
     }
 
@@ -1010,6 +1352,7 @@
           const out = await origLoad.apply(this, arguments);
           syncFromRawTextarea();
           loadRouterInterfaces();
+          loadShopsList();
           loadPortalsForPreview(false);
           return out;
         };
@@ -1049,6 +1392,8 @@
     extractRouterInterfaces,
     buildInterfaceOptions,
     injectSettingsIntoPreviewHtml,
+    parseShopSlug,
+    normalizeShopConfig,
     bootBrowser,
   };
 });
