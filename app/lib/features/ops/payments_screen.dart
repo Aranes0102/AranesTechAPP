@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/api/isp_api.dart';
 import '../../core/models/ops_models.dart';
+import '../soa/soa_controller.dart';
 import 'payments_controller.dart';
 
 class PaymentsScreen extends ConsumerStatefulWidget {
@@ -77,6 +78,31 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
       );
     } on IspApiException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _printSoaForPayment(CustomerPaymentRequest p) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ctrl = ref.read(soaHistoryControllerProvider.notifier);
+      final rec = await ctrl.ensureForPayment(p.id);
+      await ctrl.printBluetooth(rec);
+      messenger.showSnackBar(
+        SnackBar(content: Text('Na-print ang ${rec.soaNo}!')),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
+  Future<void> _shareSoaForPayment(CustomerPaymentRequest p) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ctrl = ref.read(soaHistoryControllerProvider.notifier);
+      final rec = await ctrl.ensureForPayment(p.id);
+      await ctrl.shareThermalPng(rec);
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
     }
   }
 
@@ -302,6 +328,20 @@ class _PaymentsScreenState extends ConsumerState<PaymentsScreen> {
                                                 size: 16, color: cs.error),
                                             label: Text('Reject',
                                                 style: TextStyle(color: cs.error)),
+                                          ),
+                                        ],
+                                        if (p.status == 'approved') ...[
+                                          FilledButton.tonalIcon(
+                                            onPressed: () =>
+                                                _printSoaForPayment(p),
+                                            icon: const Icon(Icons.print, size: 16),
+                                            label: const Text('Print 58mm'),
+                                          ),
+                                          OutlinedButton.icon(
+                                            onPressed: () =>
+                                                _shareSoaForPayment(p),
+                                            icon: const Icon(Icons.share, size: 16),
+                                            label: const Text('Fun Print'),
                                           ),
                                         ],
                                       ],

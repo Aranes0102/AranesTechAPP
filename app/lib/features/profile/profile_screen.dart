@@ -11,6 +11,8 @@ import '../ops/tickets_controller.dart';
 import '../ops/tickets_screen.dart';
 import '../routers/routers_controller.dart';
 import '../shell/theme_controller.dart';
+import '../soa/soa_history_screen.dart';
+import '../soa/soa_settings_screen.dart';
 import 'widgets/push_notifications_card.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -264,7 +266,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                     ),
                   ],
-                  if (user.canViewPayments)
+                  if (user.canViewPayments) ...[
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.fact_check_outlined),
@@ -274,6 +276,32 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => const PaymentsScreen(),
+                        ),
+                      ),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.receipt_long_outlined),
+                      title: const Text('SOA History & Receipts'),
+                      subtitle: const Text('Print 58mm, Fun Print, PDF & Resend SOA'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const SoaHistoryScreen(),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (user.isAdmin)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.print_outlined),
+                      title: const Text('SOA Format & Printer Settings'),
+                      subtitle: const Text('Customize IPoE/PPPoE/VPN & Bluetooth P210'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const SoaSettingsScreen(),
                         ),
                       ),
                     ),

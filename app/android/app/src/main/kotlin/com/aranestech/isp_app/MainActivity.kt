@@ -11,9 +11,11 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var appInfoChannel: MethodChannel? = null
     private var pendingAuthLink: String? = null
+    private lateinit var printerHelper: ThermalPrinterHelper
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        printerHelper = ThermalPrinterHelper(this)
 
         val initialLink = intent?.dataString
         if (initialLink != null && initialLink.startsWith("aranestechisp://")) {
@@ -83,6 +85,57 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.aranestech.isp_app/printer")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getPairedPrinters" -> printerHelper.getPairedPrinters(result)
+                    "printText" -> {
+                        val address = call.argument<String>("address")?.trim() ?: ""
+                        @Suppress("UNCHECKED_CAST")
+                        val lines = call.argument<List<Map<String, Any?>>>("lines") ?: emptyList()
+                        if (address.isEmpty()) {
+                            result.error("NO_PRINTER", "Pumili muna ng Bluetooth printer.", null)
+                        } else {
+                            printerHelper.printEscPosText(address, lines, result)
+                        }
+                    }
+                    "printImage" -> {
+                        val address = call.argument<String>("address")?.trim() ?: ""
+                        val pngBytes = call.argument<ByteArray>("bytes")
+                        if (address.isEmpty() || pngBytes == null || pngBytes.isEmpty()) {
+                            result.error("NO_PRINTER", "Walang printer o image data.", null)
+                        } else {
+                            printerHelper.printEscPosImage(address, pngBytes, result)
+                        }
+                    }
+                    "shareFile" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val fileName = call.argument<String>("fileName") ?: "soa.pdf"
+                        val mimeType = call.argument<String>("mimeType") ?: "application/pdf"
+                        val title = call.argument<String>("title") ?: "Share SOA"
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.error("EMPTY_FILE", "Walang laman ang file.", null)
+                        } else {
+                            printerHelper.shareFileBytes(bytes, fileName, mimeType, title, result)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (::printerHelper.isInitialized &&
+            printerHelper.handleRequestPermissionsResult(requestCode, grantResults)
+        ) {
+            return
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onNewIntent(intent: Intent) {

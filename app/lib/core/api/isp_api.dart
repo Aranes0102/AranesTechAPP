@@ -6,6 +6,7 @@ import '../models/isp_dashboard_models.dart';
 import '../models/isp_user.dart';
 import '../models/map_models.dart';
 import '../models/ops_models.dart';
+import '../models/soa_models.dart';
 import '../notifications/push_service.dart';
 
 class IspApiException implements Exception {
@@ -1310,6 +1311,212 @@ class IspApi {
       return CoinBoardSnapshot.fromJson(
         Map<String, dynamic>.from(body['data'] as Map),
       );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  // ---- SOA PDF & 58mm Thermal Printer APIs ----
+
+  Future<({SoaSettings settings, bool canEdit, bool isSuperAdmin})>
+      getSoaSettings() async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/isp-app/soa/settings',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang SOA settings.').toString(),
+        );
+      }
+      final data = Map<String, dynamic>.from(body['data'] as Map);
+      return (
+        settings: SoaSettings.fromJson(
+          Map<String, dynamic>.from(data['settings'] as Map),
+        ),
+        canEdit: data['canEdit'] == true,
+        isSuperAdmin: data['isSuperAdmin'] == true,
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<SoaSettings> saveSoaSettings(SoaSettings settings) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/soa/settings',
+        data: settings.toJson(),
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-save ang SOA settings.').toString(),
+        );
+      }
+      final data = Map<String, dynamic>.from(body['data'] as Map);
+      return SoaSettings.fromJson(
+        Map<String, dynamic>.from(data['settings'] as Map),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<void> sendSoaTestEmail({
+    required String email,
+    required String serviceType,
+  }) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/soa/test-email',
+        data: {'email': email.trim(), 'serviceType': serviceType},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi naipadala ang test email.').toString(),
+        );
+      }
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<SoaRecord>> getSoaRecords({
+    String serviceType = 'all',
+    String query = '',
+  }) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/isp-app/soa/records',
+        queryParameters: {'serviceType': serviceType, 'q': query},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi ma-load ang SOA history.').toString(),
+        );
+      }
+      final items = (body['data'] as Map)['items'];
+      if (items is! List) return const [];
+      return items
+          .whereType<Map>()
+          .map((m) => SoaRecord.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<SoaRecord> resendSoaEmail(String recordId, {String? email}) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/soa/records/${Uri.encodeComponent(recordId)}/resend',
+        data: {if (email != null && email.trim().isNotEmpty) 'email': email.trim()},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi maipadala ang SOA email.').toString(),
+        );
+      }
+      return SoaRecord.fromJson(
+        Map<String, dynamic>.from((body['data'] as Map)['record'] as Map),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<SoaRecord> ensureSoaForPayment(String paymentId) async {
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/isp-app/soa/from-payment/${Uri.encodeComponent(paymentId)}',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      if (body['success'] != true || body['data'] is! Map) {
+        throw IspApiException(
+          (body['error'] ?? 'Hindi magawa ang SOA para sa bayad na ito.').toString(),
+        );
+      }
+      return SoaRecord.fromJson(
+        Map<String, dynamic>.from((body['data'] as Map)['record'] as Map),
+      );
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<Uint8List> _fetchBytes(String path, {Map<String, dynamic>? query}) async {
+    try {
+      final authOpts = _authOptions();
+      final res = await _dio.get<List<int>>(
+        path,
+        queryParameters: query,
+        options: Options(
+          headers: authOpts.headers,
+          responseType: ResponseType.bytes,
+        ),
+      );
+      return Uint8List.fromList(res.data ?? const <int>[]);
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<Uint8List> fetchSoaPdfBytes(String recordId) =>
+      _fetchBytes('/api/isp-app/soa/records/${Uri.encodeComponent(recordId)}/pdf');
+
+  Future<Uint8List> fetchSoaThermalPngBytes(String recordId) => _fetchBytes(
+      '/api/isp-app/soa/records/${Uri.encodeComponent(recordId)}/thermal.png');
+
+  Future<Uint8List> fetchSoaPreviewThermalPngBytes(String serviceType) =>
+      _fetchBytes('/api/isp-app/soa/preview/thermal.png',
+          query: {'serviceType': serviceType});
+
+  Future<List<ThermalPrintLine>> fetchSoaThermalLines(String recordId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/isp-app/soa/records/${Uri.encodeComponent(recordId)}/thermal-lines',
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      final data = body['data'];
+      final raw = data is Map ? data['lines'] : null;
+      if (raw is! List) return const [];
+      return raw
+          .whereType<Map>()
+          .map((m) => ThermalPrintLine.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+    } on DioException catch (e) {
+      _handleDioError(e);
+    }
+  }
+
+  Future<List<ThermalPrintLine>> fetchSoaPreviewThermalLines(
+      String serviceType) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/isp-app/soa/preview/thermal-lines',
+        queryParameters: {'serviceType': serviceType},
+        options: _authOptions(),
+      );
+      final body = res.data ?? const {};
+      final data = body['data'];
+      final raw = data is Map ? data['lines'] : null;
+      if (raw is! List) return const [];
+      return raw
+          .whereType<Map>()
+          .map((m) => ThermalPrintLine.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
     } on DioException catch (e) {
       _handleDioError(e);
     }

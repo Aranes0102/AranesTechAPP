@@ -349,6 +349,7 @@ function createIspAppSupport(opts) {
     isValidCoord,
     getStaffTabs,
     pushService = null,
+    soaService = null,
     googleAuth = null,
     hanapinSaGoogle = null,
     now = () => Date.now(),
@@ -1327,6 +1328,219 @@ function createIspAppSupport(opts) {
           deviceCount: cfg.deviceCount,
         }),
       });
+    });
+
+    function requireSoaViewer(req, res, next) {
+      const u = currentUser(req);
+      if (!u || !ALLOWED_ROLES.has(u.role)) {
+        return res.status(401).json({ success: false, error: 'Kailangan mag-login.' });
+      }
+      if (!hasAnyPrivilege(u, ['payments'])) {
+        return res.status(403).json({
+          success: false,
+          error: 'Walang pahintulot sa SOA / Payments.',
+        });
+      }
+      return next();
+    }
+
+    function requireSoaAdmin(req, res, next) {
+      const u = currentUser(req);
+      if (!u || !ALLOWED_ROLES.has(u.role)) {
+        return res.status(401).json({ success: false, error: 'Kailangan mag-login.' });
+      }
+      if (u.role !== 'admin' && u.role !== 'super-admin') {
+        return res.status(403).json({
+          success: false,
+          error: 'Admin lang ang pwedeng mag-edit ng SOA Format Settings.',
+        });
+      }
+      return next();
+    }
+
+    app.get('/api/isp-app/soa/settings', requireSoaViewer, (req, res) => {
+      if (!soaService) return res.status(503).json({ success: false, error: 'SOA service unavailable.' });
+      const u = currentUser(req);
+      const owner = routerListOwner(req);
+      const settings = soaService.getSettings(owner);
+      return res.json({
+        success: true,
+        error: '',
+        data: {
+          settings,
+          canEdit: u.role === 'admin' || u.role === 'super-admin',
+          isSuperAdmin: u.role === 'super-admin',
+        },
+      });
+    });
+
+    app.post('/api/isp-app/soa/settings', requireSoaAdmin, (req, res) => {
+      if (!soaService) return res.status(503).json({ success: false, error: 'SOA service unavailable.' });
+      const owner = routerListOwner(req);
+      try {
+        const saved = soaService.saveSettings(owner, req.body || {});
+        return res.json({ success: true, error: '', data: { settings: saved } });
+      } catch (e) {
+        return res.status(e.status || 400).json({ success: false, error: e.message || 'Hindi ma-save ang settings.' });
+      }
+    });
+
+    app.post('/api/isp-app/soa/test-email', requireSoaAdmin, async (req, res) => {
+      if (!soaService) return res.status(503).json({ success: false, error: 'SOA service unavailable.' });
+      const owner = routerListOwner(req);
+      try {
+        const rec = await soaService.sendTestEmail(owner, {
+          email: req.body && req.body.email,
+          serviceType: (req.body && req.body.serviceType) || 'pppoe',
+        });
+        return res.json({ success: true, error: '', data: { record: rec } });
+      } catch (e) {
+        return res.status(e.status || 500).json({ success: false, error: e.message || 'Hindi maipadala ang test email.' });
+      }
+    });
+
+    app.get('/api/isp-app/soa/preview/pdf', requireSoaViewer, async (req, res) => {
+      if (!soaService) return res.status(503).send('SOA service unavailable.');
+      const owner = routerListOwner(req);
+      const svc = String(req.query.serviceType || 'pppoe').toLowerCase();
+      try {
+        const sample = soaService.buildSampleRecord(owner, svc);
+        const buf = await soaService.generateA4PdfBuffer(sample, soaService.getSettings(owner));
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${sample.soaNo}-preview.pdf"`);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.send(buf);
+      } catch (e) {
+        return res.status(500).send(e.message || 'PDF preview error');
+      }
+    });
+
+    app.get('/api/isp-app/soa/preview/thermal.png', requireSoaViewer, async (req, res) => {
+      if (!soaService) return res.status(503).send('SOA service unavailable.');
+      const owner = routerListOwner(req);
+      const svc = String(req.query.serviceType || 'pppoe').toLowerCase();
+      try {
+        const sample = soaService.buildSampleRecord(owner, svc);
+        const buf = await soaService.generateThermalPngBuffer(sample, soaService.getSettings(owner));
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.send(buf);
+      } catch (e) {
+        return res.status(500).send(e.message || 'Thermal preview error');
+      }
+    });
+
+    app.get('/api/isp-app/soa/preview/thermal-lines', requireSoaViewer, (req, res) => {
+      if (!soaService) return res.status(503).json({ success: false, error: 'SOA service unavailable.' });
+      const owner = routerListOwner(req);
+      const svc = String(req.query.serviceType || 'pppoe').toLowerCase();
+      const sample = soaService.buildSampleRecord(owner, svc);
+      const lines = soaService.buildThermalTextLines(sample, soaService.getSettings(owner));
+      return res.json({ success: true, error: '', data: { record: sample, lines } });
+    });
+
+    app.get('/api/isp-app/soa/records', requireSoaViewer, (req, res) => {
+      if (!soaService) return res.status(503).json({ success: false, error: 'SOA service unavailable.' });
+      const owner = routerListOwner(req);
+      const items = soaService.listRecords(owner, {
+        serviceType: req.query.serviceType || '',
+        q: req.query.q || '',
+        limit: Number(req.query.limit) || 150,
+      });
+      return res.json({ success: true, error: '', data: { items } });
+    });
+
+    app.get('/api/isp-app/soa/records/:id/pdf', requireSoaViewer, async (req, res) => {
+      if (!soaService) return res.status(503).send('SOA service unavailable.');
+      const owner = routerListOwner(req);
+      const rec = soaService.getRecord(owner, req.params.id);
+      if (!rec) return res.status(404).send('SOA record not found');
+      try {
+        const buf = await soaService.generateA4PdfBuffer(rec, soaService.getSettings(owner));
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${rec.soaNo}.pdf"`);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.send(buf);
+      } catch (e) {
+        return res.status(500).send(e.message || 'PDF generation failed');
+      }
+    });
+
+    app.get('/api/isp-app/soa/records/:id/thermal.png', requireSoaViewer, async (req, res) => {
+      if (!soaService) return res.status(503).send('SOA service unavailable.');
+      const owner = routerListOwner(req);
+      const rec = soaService.getRecord(owner, req.params.id);
+      if (!rec) return res.status(404).send('SOA record not found');
+      try {
+        const buf = await soaService.generateThermalPngBuffer(rec, soaService.getSettings(owner));
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.send(buf);
+      } catch (e) {
+        return res.status(500).send(e.message || 'Thermal image failed');
+      }
+    });
+
+    app.get('/api/isp-app/soa/records/:id/thermal-lines', requireSoaViewer, (req, res) => {
+      if (!soaService) return res.status(503).json({ success: false, error: 'SOA service unavailable.' });
+      const owner = routerListOwner(req);
+      const rec = soaService.getRecord(owner, req.params.id);
+      if (!rec) return res.status(404).json({ success: false, error: 'Hindi nahanap ang SOA record.' });
+      const lines = soaService.buildThermalTextLines(rec, soaService.getSettings(owner));
+      return res.json({ success: true, error: '', data: { record: rec, lines } });
+    });
+
+    app.post('/api/isp-app/soa/records/:id/resend', requireSoaViewer, async (req, res) => {
+      if (!soaService) return res.status(503).json({ success: false, error: 'SOA service unavailable.' });
+      const owner = routerListOwner(req);
+      try {
+        const rec = await soaService.resendSoaEmail(owner, req.params.id, {
+          overrideEmail: (req.body && req.body.email) || '',
+        });
+        return res.json({ success: true, error: '', data: { record: rec } });
+      } catch (e) {
+        return res.status(e.status || 500).json({ success: false, error: e.message || 'Hindi maipadala ang SOA email.' });
+      }
+    });
+
+    app.post('/api/isp-app/soa/from-payment/:paymentId', requireSoaViewer, async (req, res) => {
+      if (!soaService) return res.status(503).json({ success: false, error: 'SOA service unavailable.' });
+      const owner = routerListOwner(req);
+      const paymentId = String(req.params.paymentId || '').trim();
+      const existing = soaService.findRecordByPaymentId(owner, paymentId);
+      if (existing) {
+        return res.json({ success: true, error: '', data: { record: existing } });
+      }
+      const payAll = dbStore.loadJSON('customer-payments', {}) || {};
+      const entry = (payAll[owner] || []).find((p) => p && p.id === paymentId);
+      if (!entry) {
+        return res.status(404).json({ success: false, error: 'Hindi nahanap ang payment record.' });
+      }
+      if (entry.status !== 'approved') {
+        return res.status(400).json({ success: false, error: 'Approved na bayad lang ang pwedeng gawan ng SOA.' });
+      }
+      const c = loadUsers().find((x) => x && x.username === entry.customerUsername && x.owner === owner);
+      const b = soaService.getBillingSnapshot(c);
+      const svc = c && c.customerType === 'ipoe' ? 'ipoe' : 'pppoe';
+      const rec = await soaService.recordAndSendSoa({
+        owner,
+        paymentId: entry.id,
+        serviceType: svc,
+        channel: entry.method === 'paymongo' ? 'paymongo' : (entry.method === 'cash' ? 'cash' : 'gcash'),
+        customerUsername: entry.customerUsername,
+        customerName: entry.customerName || (c && c.fullName) || entry.customerUsername,
+        customerEmail: (c && c.email) || '',
+        planLabel: (c && (c.plan || c.pppoeProfile)) || (svc === 'ipoe' ? 'IPoE Internet' : 'PPPoE Internet'),
+        method: entry.method || 'gcash',
+        refNo: entry.last4 ? `****${entry.last4}` : '',
+        amount: Number(entry.amount) || 0,
+        balance: Number(b.carryOver || 0),
+        nextDue: b.nextDue || '',
+        processedBy: entry.decidedBy || currentUser(req).username,
+        paidAt: entry.decidedAt || entry.at,
+        forceSend: false,
+      });
+      return res.json({ success: true, error: '', data: { record: rec } });
     });
   }
 
