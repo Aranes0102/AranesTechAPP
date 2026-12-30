@@ -24,6 +24,7 @@ class TaskDetailSheet extends StatelessWidget {
     this.onLogHarvest,
     this.onMarkJobDone,
     this.onRecordPayment,
+    this.allowOfflineQueue = false,
     super.key,
   });
 
@@ -44,6 +45,7 @@ class TaskDetailSheet extends StatelessWidget {
   final VoidCallback? onLogHarvest;
   final VoidCallback? onMarkJobDone;
   final VoidCallback? onRecordPayment;
+  final bool allowOfflineQueue;
 
   @override
   Widget build(BuildContext context) {
@@ -292,20 +294,26 @@ class TaskDetailSheet extends StatelessWidget {
             if (canHarvest) ...[
               const SizedBox(height: 8),
               FilledButton.tonalIcon(
-                onPressed: isOffline
+                onPressed: (isOffline && !allowOfflineQueue)
                     ? null
                     : () {
                         Navigator.pop(context);
                         onLogHarvest?.call();
                       },
                 icon: const Icon(Icons.monetization_on_outlined),
-                label: Text(isOffline ? 'Log Harvest (Offline)' : 'Log Harvest'),
+                label: Text(
+                  isOffline
+                      ? (allowOfflineQueue
+                          ? 'Log Harvest (Queue Offline)'
+                          : 'Log Harvest (Offline)')
+                      : 'Log Harvest',
+                ),
               ),
             ],
             if (canPayCash) ...[
               const SizedBox(height: 8),
               FilledButton.tonalIcon(
-                onPressed: isOffline
+                onPressed: (isOffline && !allowOfflineQueue)
                     ? null
                     : () {
                         Navigator.pop(context);
@@ -314,7 +322,9 @@ class TaskDetailSheet extends StatelessWidget {
                 icon: const Icon(Icons.payments_outlined),
                 label: Text(
                   isOffline
-                      ? 'Record Payment (Offline)'
+                      ? (allowOfflineQueue
+                          ? 'Record Payment (Queue Offline)'
+                          : 'Record Payment (Offline)')
                       : 'Record Payment (Cash)',
                 ),
               ),
@@ -353,7 +363,7 @@ class TaskDetailSheet extends StatelessWidget {
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: isOffline
+                      onPressed: (isOffline && !allowOfflineQueue)
                           ? null
                           : () {
                               Navigator.pop(context);
@@ -366,7 +376,7 @@ class TaskDetailSheet extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: isOffline
+                      onPressed: (isOffline && !allowOfflineQueue)
                           ? null
                           : () {
                               Navigator.pop(context);

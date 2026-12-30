@@ -1,10 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/offline/offline_queue.dart';
 import '../../core/update/app_update_service.dart';
 import '../auth/auth_controller.dart';
 import '../customers/customers_screen.dart';
 import '../map/map_controller.dart';
 import '../ops/assign_job_sheet.dart';
+import '../ops/offline_queue_screen.dart';
 import '../ops/payments_controller.dart';
 import '../ops/payments_screen.dart';
 import '../ops/qr_payments_screen.dart';
@@ -77,6 +79,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         .length;
     final openTickets = ref.watch(ticketsControllerProvider).openCount;
     final pendingPayments = ref.watch(paymentsControllerProvider).pendingCount;
+    final pendingOffline = ref.watch(offlineQueueControllerProvider).pendingCount;
     final offlineRouters = ref
         .watch(routersControllerProvider)
         .reachability
@@ -252,7 +255,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               ? Colors.red.shade700
                               : Colors.green.shade700,
                         ),
+                      if (pendingOffline > 0)
+                        _AlertPill(
+                          label: 'Pending Sync: $pendingOffline',
+                          color: Colors.orange.shade800,
+                        ),
                     ],
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.cloud_upload_outlined),
+                    title: const Text('Offline Sync Queue'),
+                    subtitle: Text(
+                      pendingOffline > 0
+                          ? '$pendingOffline pending record(s) waiting for signal'
+                          : 'All field records synced',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const OfflineQueueScreen(),
+                      ),
+                    ),
                   ),
                   if (user.canViewTickets) ...[
                     const Divider(height: 16),

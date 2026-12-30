@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/notifications/push_service.dart';
+import '../../core/offline/offline_queue.dart';
 import '../../core/update/app_update_service.dart';
 import '../auth/auth_controller.dart';
 import '../clients/clients_screen.dart';
@@ -43,16 +44,19 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   int _selectedIndex = 0;
   bool _updateDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     Future.microtask(() {
       if (mounted) {
         ref.read(pushControllerProvider.notifier).initAndSync();
+        ref.read(offlineQueueControllerProvider.notifier).syncNow();
       }
     });
     if (!kIsWeb) {
@@ -61,6 +65,20 @@ class _AppShellState extends ConsumerState<AppShell> {
           ref.read(appUpdateProvider.notifier).check();
         }
       });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        ref.read(offlineQueueControllerProvider).hasPending) {
+      ref.read(offlineQueueControllerProvider.notifier).syncNow();
     }
   }
 

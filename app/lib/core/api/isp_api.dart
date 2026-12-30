@@ -17,6 +17,7 @@ class IspApiException implements Exception {
   final int? statusCode;
 
   bool get isUnauthorized => statusCode == 401;
+  bool get isNetworkError => statusCode == null;
 
   @override
   String toString() => message;
@@ -1334,12 +1335,16 @@ class IspApi {
   Future<String> recordCustomerPayment({
     required String username,
     required double amount,
+    String? reqId,
   }) async {
     _lastPaymentSoa = null;
     try {
       final res = await _dio.post<Map<String, dynamic>>(
         '/api/customers/${Uri.encodeComponent(username)}/payment',
-        data: {'amount': amount},
+        data: {
+          'amount': amount,
+          if (reqId != null && reqId.trim().isNotEmpty) 'reqId': reqId.trim(),
+        },
         options: _authOptions(),
       );
       final body = res.data ?? const {};

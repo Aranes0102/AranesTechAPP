@@ -5,11 +5,14 @@ import 'package:flutter_map/flutter_map.dart' as fm show MapController;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/api/isp_api.dart';
 import '../../core/config.dart';
 import '../../core/models/map_models.dart';
+import '../../core/offline/offline_queue.dart';
 import '../../core/platform/external_nav.dart';
 import '../auth/auth_controller.dart';
 import '../ops/assign_job_sheet.dart';
+import '../ops/offline_queue_screen.dart';
 import '../soa/cash_receipt_sheet.dart';
 import 'map_controller.dart';
 import 'map_state.dart';
@@ -51,6 +54,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     final user = ref.watch(currentUserProvider);
     final cfg = ref.watch(appConfigProvider);
     final state = ref.watch(mapControllerProvider);
+    final pendingSyncCount = ref.watch(offlineQueueControllerProvider).pendingCount;
     final ctrl = ref.read(mapControllerProvider.notifier);
     final cs = Theme.of(context).colorScheme;
 
@@ -299,6 +303,54 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                       ),
                     ],
                   ),
+                if (pendingSyncCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Material(
+                      color: Colors.orange.shade800,
+                      borderRadius: BorderRadius.circular(10),
+                      elevation: 2,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const OfflineQueueScreen(),
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.cloud_upload_outlined,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '$pendingSyncCount Pending Sync — i-tap para tingnan o i-sync',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const Icon(
+                                Icons.chevron_right,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (state.showNetmapLayer &&
                     (topology.origins.isNotEmpty ||
                         topology.warnings.isNotEmpty))
@@ -510,6 +562,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           target: target,
           user: user,
           isOffline: st.offlineMode,
+          allowOfflineQueue: true,
           netmapPin: nmPin,
           netmapParent: nmParent,
           netmapChildren: nmChildren,
@@ -577,6 +630,23 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
     if (chosen == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
+    final stNow = ref.read(mapControllerProvider);
+    if (stNow.offlineMode) {
+      await ref.read(offlineQueueControllerProvider.notifier).enqueueCashPayment(
+            username: target.id,
+            displayName: target.title,
+            amount: chosen,
+          );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Cash ₱${chosen.toStringAsFixed(0)} naka-save sa Offline Queue!',
+          ),
+        ),
+      );
+      return;
+    }
     final err = await ref.read(mapControllerProvider.notifier).recordCustomerPayment(
           username: target.id,
           amount: chosen,
@@ -588,6 +658,22 @@ class _MapScreenState extends ConsumerState<MapScreen> {
         await showCashReceiptSheet(context, ref, soa);
         return;
       }
+    } else if (err.toLowerCase().contains('internet') ||
+        err.toLowerCase().contains('connect')) {
+      await ref.read(offlineQueueControllerProvider.notifier).enqueueCashPayment(
+            username: target.id,
+            displayName: target.title,
+            amount: chosen,
+          );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Walang signal — ₱${chosen.toStringAsFixed(0)} naka-save sa Offline Queue!',
+          ),
+        ),
+      );
+      return;
     }
     messenger.showSnackBar(
       SnackBar(
@@ -1030,6 +1116,25 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       builder: (_) => LogHarvestSheet(
         vendo: vendo,
         isOffline: st.offlineMode,
+        onQueueOffline: ({
+          required username,
+          required coins,
+          required charged,
+          required internet,
+          required at,
+          required reqId,
+          notes = '',
+        }) =>
+            ref.read(offlineQueueControllerProvider.notifier).enqueueHarvest(
+          username: username,
+          displayName: vendo.displayName,
+          coins: coins,
+          charged: charged,
+          internet: internet,
+          at: at,
+          reqId: reqId,
+          notes: notes,
+        ),
         onSubmit: ({
           required username,
           required coins,
@@ -1051,8 +1156,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       ),
     ).then((res) {
       if (res != null && mounted) {
+        final queued = res is HarvestSubmitResult &&
+            res.resetError == 'QUEUED_OFFLINE';
         ScaffoldMessenger.of(this.context).showSnackBar(
-          const SnackBar(content: Text('Harvest recorded sa aranestech.com!')),
+          SnackBar(
+            content: Text(
+              queued
+                  ? 'Na-save sa Offline Queue! Magsi-sync kusa pag may signal.'
+                  : 'Harvest recorded sa aranestech.com!',
+            ),
+          ),
         );
       }
     });

@@ -13,17 +13,29 @@ typedef HarvestSubmitFn = Future<HarvestSubmitResult> Function({
   String notes,
 });
 
+typedef HarvestQueueOfflineFn = Future<void> Function({
+  required String username,
+  required double coins,
+  required double charged,
+  required double internet,
+  required String at,
+  required String reqId,
+  String notes,
+});
+
 class LogHarvestSheet extends StatefulWidget {
   const LogHarvestSheet({
     required this.vendo,
     required this.isOffline,
     required this.onSubmit,
+    this.onQueueOffline,
     super.key,
   });
 
   final HarvestVendo vendo;
   final bool isOffline;
   final HarvestSubmitFn onSubmit;
+  final HarvestQueueOfflineFn? onQueueOffline;
 
   @override
   State<LogHarvestSheet> createState() => _LogHarvestSheetState();
@@ -42,6 +54,7 @@ class _LogHarvestSheetState extends State<LogHarvestSheet> {
   late String _dateYmd;
   bool _submitting = false;
   String? _error;
+  bool _canQueueFromError = false;
 
   @override
   void initState() {
@@ -82,12 +95,48 @@ class _LogHarvestSheetState extends State<LogHarvestSheet> {
     });
   }
 
-  Future<void> _submit() async {
-    if (widget.isOffline || !widget.vendo.isPercentage) return;
+  Future<void> _queueOffline() async {
+    final fn = widget.onQueueOffline;
+    if (fn == null || !widget.vendo.isPercentage) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() {
       _submitting = true;
       _error = null;
+    });
+    try {
+      await fn(
+        username: widget.vendo.username,
+        coins: double.parse(_coinsCtrl.text.trim()),
+        charged: double.tryParse(_chargedCtrl.text.trim()) ?? 0,
+        internet: widget.vendo.hasInternet
+            ? (double.tryParse(_internetCtrl.text.trim()) ?? 0)
+            : 0,
+        at: _dateYmd,
+        reqId: _reqId,
+        notes: _noteCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      Navigator.pop(context, const HarvestSubmitResult(duplicate: false, resetError: 'QUEUED_OFFLINE'));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _error = 'Hindi ma-save sa Offline Queue.';
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    if (widget.isOffline) {
+      if (widget.onQueueOffline != null) await _queueOffline();
+      return;
+    }
+    if (!widget.vendo.isPercentage) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+      _canQueueFromError = false;
     });
     try {
       final res = await widget.onSubmit(
@@ -108,12 +157,14 @@ class _LogHarvestSheetState extends State<LogHarvestSheet> {
       setState(() {
         _submitting = false;
         _error = e.message;
+        _canQueueFromError = e.isNetworkError && widget.onQueueOffline != null;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _submitting = false;
         _error = 'Hindi na-save ang harvest. Subukan ulit.';
+        _canQueueFromError = widget.onQueueOffline != null;
       });
     }
   }
@@ -122,7 +173,9 @@ class _LogHarvestSheetState extends State<LogHarvestSheet> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final tt = Theme.of(context).textTheme;
-    final canSubmit = !widget.isOffline && widget.vendo.isPercentage && !_submitting;
+    final offlineQueueMode = widget.isOffline && widget.onQueueOffline != null;
+    final canSubmit =
+        (!widget.isOffline || offlineQueueMode) && widget.vendo.isPercentage && !_submitting;
 
     return SafeArea(
       child: Padding(
@@ -158,7 +211,9 @@ class _LogHarvestSheetState extends State<LogHarvestSheet> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      'Offline mode: Hindi pwedeng mag-record ng harvest nang walang internet dahil nagre-reset ng live JuanFi coin counter ang server.',
+                      offlineQueueMode
+                          ? 'Offline mode: Ise-save muna sa Offline Queue at kusang magsi-sync pag bumalik ang internet.'
+                          : 'Offline mode: Hindi pwedeng mag-record ng harvest nang walang internet dahil nagre-reset ng live JuanFi coin counter ang server.',
                       style: TextStyle(
                         fontSize: 12,
                         color: Colors.amber.shade900,
@@ -174,9 +229,22 @@ class _LogHarvestSheetState extends State<LogHarvestSheet> {
                       color: cs.errorContainer,
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Text(
-                      _error!,
-                      style: TextStyle(color: cs.onErrorContainer, fontSize: 13),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          _error!,
+                          style: TextStyle(color: cs.onErrorContainer, fontSize: 13),
+                        ),
+                        if (_canQueueFromError) ...[
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _submitting ? null : _queueOffline,
+                            icon: const Icon(Icons.cloud_upload_outlined, size: 16),
+                            label: const Text('Save to Offline Queue'),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 TextFormField(
@@ -250,7 +318,13 @@ class _LogHarvestSheetState extends State<LogHarvestSheet> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.save_rounded),
-                  label: Text(_submitting ? 'Saving...' : 'Submit Harvest'),
+                  label: Text(
+                    _submitting
+                        ? 'Saving...'
+                        : (offlineQueueMode
+                            ? 'Save to Offline Queue'
+                            : 'Submit Harvest'),
+                  ),
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),

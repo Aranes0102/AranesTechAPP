@@ -9,6 +9,7 @@ import '../../core/location/routing_service.dart';
 import '../../core/models/map_models.dart';
 import '../../core/models/ops_models.dart';
 import '../../core/models/soa_models.dart';
+import '../../core/offline/offline_queue.dart';
 import '../../core/storage/offline_cache.dart';
 import '../auth/auth_controller.dart';
 import 'map_state.dart';
@@ -93,6 +94,13 @@ class MapController extends Notifier<MapState> {
         clearError: true,
       );
       unawaited(refreshLiveGps());
+      if (ref.read(offlineQueueControllerProvider).hasPending) {
+        unawaited(
+          ref.read(offlineQueueControllerProvider.notifier).syncNow().then((r) {
+            if (r.synced > 0) loadAll();
+          }),
+        );
+      }
     } on IspApiException catch (e) {
       await _fallbackToCache(e.message);
     } catch (_) {
@@ -365,6 +373,21 @@ class MapController extends Notifier<MapState> {
 
   Future<String?> saveTargetCoord(MapTarget target, GeoCoord coord) async {
     final coordStr = coord.toMapCoordString();
+    Future<String> queuePinOffline() async {
+      await ref.read(offlineQueueControllerProvider.notifier).enqueuePinCoord(
+            targetKind: target.isJob ? 'job' : 'customer',
+            targetId: target.id,
+            targetTitle: target.title,
+            lat: coord.lat,
+            lng: coord.lng,
+          );
+      state = state.copyWith(clearPickingPin: true);
+      return 'QUEUED_OFFLINE:Na-save ang GPS pin sa Offline Queue!';
+    }
+
+    if (state.offlineMode) {
+      return queuePinOffline();
+    }
     try {
       if (target.isJob) {
         final saved = await _api.updateJobCoord(jobId: target.id, mapCoord: coordStr);
@@ -393,9 +416,10 @@ class MapController extends Notifier<MapState> {
       }
       return null;
     } on IspApiException catch (e) {
+      if (e.isNetworkError) return queuePinOffline();
       return e.message;
     } catch (_) {
-      return 'Hindi ma-save ang GPS coordinate.';
+      return queuePinOffline();
     }
   }
 
